@@ -8,6 +8,7 @@
     var TOKEN_KEY = 'sg_token';
     var USER_KEY = 'sg_user';
     var GAME_KEY = 'sg_game';
+    var UID_KEY = 'sg_uid_';
 
     /* 云同步：只在本机保存服务地址、同步码与同步时间 */
     var CLOUD_SERVICE_KEY = 'sg_cloud_service';
@@ -61,6 +62,9 @@
         token: localStorage.getItem(TOKEN_KEY) || '',
         user: safeParse(localStorage.getItem(USER_KEY)),
         game: GAMES[localStorage.getItem(GAME_KEY)] ? localStorage.getItem(GAME_KEY) : 'genshin',
+        profileUid: localStorage.getItem(UID_KEY + (localStorage.getItem(GAME_KEY) || 'genshin')) || '',
+        profiles: [],
+        profilesAll: { genshin: [], starrail: [] },
         view: 'dashboard',
         pages: { wishes: 1 },
         wishPool: '',
@@ -79,6 +83,32 @@
 
     function gameConfig() {
         return GAMES[state.game] || GAMES.genshin;
+    }
+
+    /* ---------------- UID 档案 ---------------- */
+
+    function baseGameOf(game) {
+        return String(game || '').split('#')[0] || 'genshin';
+    }
+
+    function uidForGame(base) {
+        var game = baseGameOf(base);
+        if (game === state.game) {
+            return state.profileUid || '';
+        }
+        return localStorage.getItem(UID_KEY + game) || '';
+    }
+
+    /** 当前游戏的数据键：默认档案是 genshin，多 UID 是 genshin#100000000 */
+    function profileGame() {
+        var uid = state.profileUid || '';
+        return uid ? state.game + '#' + uid : state.game;
+    }
+
+    function profileKeyOf(base) {
+        var game = baseGameOf(base);
+        var uid = uidForGame(game);
+        return uid ? game + '#' + uid : game;
     }
 
     /* 卡池展示名：库内值保持不变，避免历史记录、备份与导入失效 */
@@ -492,7 +522,16 @@
         if (path.indexOf('/api/') !== 0 || path.indexOf('/api/auth/') === 0) {
             return path;
         }
-        var key = game || state.game;
+        var key;
+        if (!game) {
+            key = profileGame();
+        } else if (String(game).indexOf('#') >= 0) {
+            key = game;
+        } else if (game === state.game) {
+            key = profileGame();
+        } else {
+            key = game;
+        }
         return path + (path.indexOf('?') >= 0 ? '&' : '?') + 'game=' + encodeURIComponent(key);
     }
 
@@ -574,7 +613,9 @@
         var name = (state.user && (state.user.nickname || state.user.username)) || '旅行者';
         $('#user-name').textContent = name;
         applyGameUI();
-        switchView('dashboard');
+        loadAllProfiles(true).catch(function () {
+            switchView('dashboard');
+        });
     }
 
     function bindAuth() {
@@ -697,7 +738,7 @@
         $$('.tab-btn').forEach(function (btn) {
             btn.classList.toggle('active', btn.dataset.view === view);
         });
-        ['dashboard', 'stats', 'wishes', 'collection', 'settings'].forEach(function (name) {
+        ['dashboard', 'stats', 'achievements', 'wishes', 'collection', 'settings'].forEach(function (name) {
             $('#view-' + name).hidden = name !== view;
         });
 
@@ -709,6 +750,7 @@
         var loaders = {
             dashboard: loadDashboard,
             stats: loadStats,
+            achievements: loadAchievements,
             wishes: loadWishes,
             collection: loadCollection,
             settings: loadSettings
@@ -760,7 +802,8 @@
         { key: 'overview', label: '概览' },
         { key: 'pity', label: '保底分析' },
         { key: 'expect', label: '期望' },
-        { key: 'resource', label: '资源' }
+        { key: 'resource', label: '资源' },
+        { key: 'character', label: '角色面板' }
     ];
 
     function statsTabsHtml(active) {
@@ -792,6 +835,9 @@
             function (section) {
                 section.hidden = section.getAttribute('data-stats-section') !== key;
             });
+        if (key === 'character') {
+            loadCharacterPanel();
+        }
     }
 
     function bindStatsTabs() {
@@ -1957,6 +2003,10 @@
                 + esc(fmt(resource.primogemsPerPull)) + ' ' + esc(g.currency) + '</span></div>'
                 + '</div>'
 
+                + '<section class="note-panel" id="daily-note">'
+                + '<div class="loading">加载实时便笺…</div>'
+                + '</section>'
+
                 + '<section class="fortune">'
                 + '<div class="fortune-copy">'
                 + '<span class="fortune-kicker">合计可抽 · Total pulls</span>'
@@ -2026,7 +2076,14 @@
                 + '<p class="ledger-foot">换算基准：1 抽 = ' + resource.primogemsPerPull
                 + ' ' + esc(g.currency) + '；每日 ' + esc(fmt(daily)) + ' ' + esc(g.currency)
                 + ' 按自然日自动累加</p>'
-                + '</section>';
+                + '</section>'
+
+                + (state.game === 'genshin'
+                    ? sectionHeadHtml('材料与树脂', '角色 / 天赋 / 武器所需材料与树脂估算')
+                        + calcPanelHtml()
+                    : sectionHeadHtml('材料与树脂', '星铁材料计算暂未接入')
+                        + '<section class="panel"><p class="panel-desc" style="margin:0">'
+                        + '当前版本的材料与树脂计算仅支持原神。</p></section>');
 
             var enterBtn = $('#resource-enter');
             if (enterBtn) {
@@ -2078,11 +2135,745 @@
             bindToggle('#resource-exp', '#exp-panel');
 
             bindResourceExp(resource);
+            loadDailyNote();
+            bindCalculator(resource);
         }).catch(function (err) {
             if (state.token) {
                 el.innerHTML = errorHtml(err);
             }
         });
+    }
+
+    function dailyNoteHtml(note) {
+        var g = gameConfig();
+        if (!note || !note.bound) {
+            var hasProfile = !!state.profileUid;
+            return '<div class="note-empty">'
+                + '<div class="note-empty-main"><strong>'
+                + (hasProfile ? '绑定米游社账号' : '添加 UID 档案') + '</strong>'
+                + '<span>' + (hasProfile
+                    ? '查看原粹树脂、每日委托、洞天宝钱与参量质变仪，并支持每天自动签到'
+                    : '多 UID 档案已启用：先添加一个游戏 UID，再绑定米游社查看实时便笺') + '</span></div>'
+                + '<button class="btn btn-outline btn-sm" type="button" '
+                + (hasProfile ? 'data-note-go' : 'data-note-add') + '>'
+                + (hasProfile ? '去设置绑定' : '添加 UID 档案') + '</button>'
+                + '</div>';
+        }
+        var metrics = (note.metrics || []).map(function (metric) {
+            var percent = Math.max(0, Math.min(100, Number(metric.percent) || 0));
+            return '<div class="note-item">'
+                + '<span class="note-label">' + esc(metric.label) + '</span>'
+                + '<strong class="note-value">' + esc(metric.value) + '</strong>'
+                + '<span class="note-meta">' + esc(metric.note || '') + '</span>'
+                + '<i class="note-bar"><b style="width:' + percent + '%"></b></i>'
+                + '</div>';
+        }).join('');
+        var signText = note.checkedInToday ? '今日已签到'
+            : (note.autoCheckIn ? '自动签到已开启' : '今日未签到');
+        return '<div class="note-head">'
+            + '<div>'
+            + '<span class="note-kicker">实时便笺 · Daily Note</span>'
+            + '<h3>' + esc(g.fullName) + ' · ' + esc(note.uid) + '</h3>'
+            + '<p class="note-sub">' + esc(signText)
+            + (note.lastCheckInMessage ? ' · ' + esc(note.lastCheckInMessage) : '') + '</p>'
+            + '</div>'
+            + '<div class="note-actions">'
+            + '<button class="btn btn-text btn-sm" type="button" data-note-refresh>刷新</button>'
+            + '<button class="btn btn-primary btn-sm" type="button" data-note-sign'
+            + (note.checkedInToday ? ' disabled' : '') + '>'
+            + (note.checkedInToday ? '已签到' : '立即签到') + '</button>'
+            + '</div>'
+            + '</div>'
+            + '<div class="note-grid">' + metrics + '</div>'
+            + (note.extraText ? '<p class="note-foot">' + esc(note.extraText) + '</p>' : '');
+    }
+
+    function loadDailyNote(force) {
+        var box = $('#daily-note');
+        if (!box) {
+            return;
+        }
+        box.innerHTML = '<div class="loading">加载实时便笺…</div>';
+        api('/api/mihoyo/daily-note' + (force ? '?force=1' : ''))
+            .then(function (note) {
+                var current = $('#daily-note');
+                if (!current) {
+                    return;
+                }
+                current.innerHTML = dailyNoteHtml(note);
+                bindDailyNote(current);
+            })
+            .catch(function (err) {
+                var current = $('#daily-note');
+                if (!current) {
+                    return;
+                }
+                current.innerHTML = '<div class="note-empty">'
+                    + '<div class="note-empty-main"><strong>实时便笺加载失败</strong>'
+                    + '<span>' + esc(err.message || '请稍后重试') + '</span></div>'
+                    + '<button class="btn btn-outline btn-sm" type="button" data-note-retry>重试</button>'
+                    + '</div>';
+                var retry = current.querySelector('[data-note-retry]');
+                if (retry) {
+                    retry.addEventListener('click', function () {
+                        loadDailyNote(true);
+                    });
+                }
+            });
+    }
+
+    function bindDailyNote(box) {
+        var go = box.querySelector('[data-note-go]');
+        if (go) {
+            go.addEventListener('click', function () {
+                switchView('settings');
+            });
+        }
+        var addProfile = box.querySelector('[data-note-add]');
+        if (addProfile) {
+            addProfile.addEventListener('click', promptAddProfile);
+        }
+        var refresh = box.querySelector('[data-note-refresh]');
+        if (refresh) {
+            refresh.addEventListener('click', function () {
+                loadDailyNote(true);
+            });
+        }
+        var sign = box.querySelector('[data-note-sign]');
+        if (sign) {
+            sign.addEventListener('click', function () {
+                sign.disabled = true;
+                api('/api/mihoyo/check-in', { method: 'POST' })
+                    .then(function (data) {
+                        toast((data && data.message) || '签到完成');
+                        loadDailyNote(true);
+                    })
+                    .catch(function (err) {
+                        toast(err.message || '签到失败', 'error');
+                        sign.disabled = false;
+                    });
+            });
+        }
+    }
+
+    /* ---------------- 材料与树脂计算 ---------------- */
+
+    var CALC_AVATAR_CACHE = 'sg_calc_avatars';
+    var CALC_WEAPON_CACHE = 'sg_calc_weapons';
+    var calcState = { avatars: null, weapons: null, avatarId: null, avatarName: '', weaponId: null, weaponName: '' };
+
+    function calcPanelHtml() {
+        return '<section class="panel calc-panel" id="calc-panel">'
+            + '<h3>材料与树脂计算<span class="pool-tag">原神</span></h3>'
+            + '<p class="panel-desc">选择角色、目标等级与天赋等级，可再选一把武器；材料名称与数量来自在线图鉴，'
+            + '树脂按常用掉落估算，仅供规划参考。</p>'
+            + '<div class="calc-grid">'
+            + '<label class="field"><span>角色</span>'
+            + '<input id="calc-avatar" type="text" readonly placeholder="点击选择角色"/></label>'
+            + '<label class="field"><span>当前等级</span>'
+            + '<input id="calc-from" type="number" min="1" max="90" value="1"/></label>'
+            + '<label class="field"><span>目标等级</span>'
+            + '<input id="calc-to" type="number" min="1" max="90" value="90"/></label>'
+            + '<label class="field"><span>天赋目标</span>'
+            + '<input id="calc-talent" type="number" min="1" max="10" value="10"/></label>'
+            + '<label class="field"><span>武器（可选）</span>'
+            + '<input id="calc-weapon" type="text" readonly placeholder="点击选择武器"/></label>'
+            + '<div class="field"><span>武器等级</span>'
+            + '<div class="calc-pair">'
+            + '<input id="calc-weapon-from" type="number" min="1" max="90" value="1"/>'
+            + '<span>→</span>'
+            + '<input id="calc-weapon-to" type="number" min="1" max="90" value="90"/>'
+            + '</div></div>'
+            + '</div>'
+            + '<div class="panel-actions">'
+            + '<button class="btn btn-primary" id="calc-run" type="button">开始计算</button>'
+            + '</div>'
+            + '<div id="calc-result" class="calc-result"><p class="panel-desc">选择角色后点「开始计算」。</p></div>'
+            + '</section>';
+    }
+
+    function fetchYatta(path) {
+        return fetch('https://gi.yatta.moe/api/v2/chs/' + path, { headers: { Accept: 'application/json' } })
+            .then(function (res) {
+                if (!res.ok) {
+                    throw new Error('图鉴接口返回 ' + res.status);
+                }
+                return res.json();
+            })
+            .then(function (root) {
+                if (!root || Number(root.response) !== 200 || !root.data) {
+                    throw new Error('图鉴数据格式不正确');
+                }
+                return root.data;
+            })
+            .catch(function () {
+                throw new Error('无法读取在线图鉴，请检查网络后重试');
+            });
+    }
+
+    function loadCalcList(kind) {
+        var cacheKey = kind === 'avatar' ? CALC_AVATAR_CACHE : CALC_WEAPON_CACHE;
+        var memory = kind === 'avatar' ? calcState.avatars : calcState.weapons;
+        if (memory) {
+            return Promise.resolve(memory);
+        }
+        var cached = safeParse(localStorage.getItem(cacheKey));
+        if (cached && cached.at && Date.now() - cached.at < 86400000 && cached.items) {
+            if (kind === 'avatar') {
+                calcState.avatars = cached.items;
+            } else {
+                calcState.weapons = cached.items;
+            }
+            return Promise.resolve(cached.items);
+        }
+        return fetchYatta(kind).then(function (data) {
+            var items = [];
+            Object.keys(data.items || {}).forEach(function (id) {
+                var item = data.items[id] || {};
+                if (item.name) {
+                    items.push({ id: Number(id), name: item.name, rank: Number(item.rank) || 0 });
+                }
+            });
+            items.sort(function (a, b) {
+                return a.name.localeCompare(b.name, 'zh-Hans-CN');
+            });
+            localStorage.setItem(cacheKey, JSON.stringify({ at: Date.now(), items: items }));
+            if (kind === 'avatar') {
+                calcState.avatars = items;
+            } else {
+                calcState.weapons = items;
+            }
+            return items;
+        });
+    }
+
+    function bindCalculator(resource) {
+        var panel = $('#calc-panel');
+        if (!panel) {
+            return;
+        }
+        calcState.resource = resource || {};
+        var avatarInput = $('#calc-avatar');
+        var weaponInput = $('#calc-weapon');
+        if (calcState.avatarName) {
+            avatarInput.value = calcState.avatarName;
+        }
+        if (calcState.weaponName) {
+            weaponInput.value = calcState.weaponName;
+        }
+
+        avatarInput.addEventListener('click', function () {
+            loadCalcList('avatar').then(function (items) {
+                openNamePicker(calcState.avatarName, function (name) {
+                    var found = items.filter(function (item) {
+                        return item.name === name;
+                    })[0];
+                    if (!found) {
+                        return;
+                    }
+                    calcState.avatarId = found.id;
+                    calcState.avatarName = found.name;
+                    avatarInput.value = found.name;
+                }, { names: items.map(function (item) { return item.name; }), label: '角色', title: '选择角色' });
+            }).catch(function (err) {
+                toast(err.message, 'error');
+            });
+        });
+
+        weaponInput.addEventListener('click', function () {
+            loadCalcList('weapon').then(function (items) {
+                openNamePicker(calcState.weaponName, function (name) {
+                    var found = items.filter(function (item) {
+                        return item.name === name;
+                    })[0];
+                    if (!found) {
+                        return;
+                    }
+                    calcState.weaponId = found.id;
+                    calcState.weaponName = found.name;
+                    weaponInput.value = found.name;
+                }, { names: items.map(function (item) { return item.name; }), label: '武器', title: '选择武器' });
+            }).catch(function (err) {
+                toast(err.message, 'error');
+            });
+        });
+
+        $('#calc-run').addEventListener('click', runCalculator);
+
+        var resultBox = $('#calc-result');
+        resultBox.addEventListener('input', function (event) {
+            var input = event.target.closest ? event.target.closest('[data-calc-owned]') : null;
+            if (!input) {
+                return;
+            }
+            var key = input.getAttribute('data-calc-owned');
+            calcState.owned[key] = Math.max(0, toInt(input.value));
+            calcState.syncedLack = null;
+            saveCalcOwned();
+            refreshCalcRemaining();
+        });
+        resultBox.addEventListener('click', function (event) {
+            var syncInventory = event.target.closest ? event.target.closest('#calc-sync-inventory') : null;
+            if (syncInventory) {
+                syncInventoryFromMihoyo(syncInventory);
+                return;
+            }
+            var sync = event.target.closest ? event.target.closest('#calc-sync-resource') : null;
+            if (!sync) {
+                return;
+            }
+            var resource = calcState.resource || {};
+            calcState.owned.mora = Number(resource.mora) || 0;
+            calcState.owned.heroWit = Number(resource.heroWit) || 0;
+            calcState.owned.adventurerExp = Number(resource.adventurerExp) || 0;
+            calcState.owned.wandererAdvice = Number(resource.wandererAdvice) || 0;
+            calcState.syncedLack = null;
+            saveCalcOwned();
+            ['mora', 'heroWit', 'adventurerExp', 'wandererAdvice'].forEach(function (key) {
+                var input = resultBox.querySelector('[data-calc-owned="' + key + '"]');
+                if (input) {
+                    input.value = calcState.owned[key];
+                }
+            });
+            refreshCalcRemaining();
+            toast('已从资源页同步摩拉与经验书');
+        });
+    }
+
+    function runCalculator() {
+        var result = $('#calc-result');
+        if (!result) {
+            return;
+        }
+        if (!calcState.avatarId) {
+            toast('请先选择角色', 'error');
+            return;
+        }
+        var from = toInt($('#calc-from').value);
+        var to = toInt($('#calc-to').value);
+        var talentTo = toInt($('#calc-talent').value);
+        var wFrom = toInt($('#calc-weapon-from').value) || 1;
+        var wTo = toInt($('#calc-weapon-to').value) || 90;
+        if (from < 1 || to > 90 || to < from) {
+            toast('角色等级需在 1–90，且目标不低于当前', 'error');
+            return;
+        }
+        if (talentTo < 1 || talentTo > 10) {
+            toast('天赋目标等级需在 1–10', 'error');
+            return;
+        }
+        if (wFrom < 1 || wTo > 90 || wTo < wFrom) {
+            toast('武器等级需在 1–90，且目标不低于当前', 'error');
+            return;
+        }
+        result.innerHTML = '<div class="loading">正在读取图鉴数据…</div>';
+        var tasks = [fetchYatta('avatar/' + calcState.avatarId)];
+        if (calcState.weaponId) {
+            tasks.push(fetchYatta('weapon/' + calcState.weaponId));
+        }
+        Promise.all(tasks).then(function (data) {
+            renderCalcResult(result, data[0], data[1] || null, from, to, talentTo, wFrom, wTo);
+        }).catch(function (err) {
+            result.innerHTML = '<p class="empty">' + esc(err.message || '计算失败') + '</p>';
+        });
+    }
+
+    function renderCalcResult(box, avatar, weapon, from, to, talentTo, wFrom, wTo) {
+        var charExp = levelPlan(from, to).exp;
+        var charPromote = sumPromoteCost(avatar.upgrade && avatar.upgrade.promote, from, to);
+        var charMora = charPromote.coin + Math.round(charExp * 0.2);
+        var talent = sumTalentCost(avatar.talent, talentTo);
+        var weaponExp = 0;
+        var weaponPromote = { items: {}, coin: 0 };
+        if (weapon) {
+            weaponExp = weaponExpFor(weapon.rank, wFrom, wTo);
+            weaponPromote = sumPromoteCost(weapon.upgrade && weapon.upgrade.promote, wFrom, wTo);
+        }
+        var weaponMora = weaponPromote.coin + Math.round(weaponExp * 0.125);
+        var names = Object.assign({}, avatar.items || {}, (weapon && weapon.items) || {});
+        calcState.model = {
+            box: box,
+            names: names,
+            avatarId: calcState.avatarId,
+            element: avatar.element || '',
+            weaponId: calcState.weaponId || null,
+            from: from,
+            to: to,
+            talentTo: talentTo,
+            wFrom: wFrom,
+            wTo: wTo,
+            charExp: charExp,
+            charPromote: charPromote,
+            talent: talent,
+            weaponExp: weaponExp,
+            weaponPromote: weaponPromote,
+            charMora: charMora,
+            weaponMora: weaponMora,
+            totalMora: charMora + talent.coin + weaponMora
+        };
+        calcState.owned = loadCalcOwned();
+        calcState.syncedLack = null;
+        applyCalcOwnedDefaults();
+        renderCalcModel();
+    }
+
+    function calcOwnedKey() {
+        return 'sg_calc_owned_' + storageUser() + '_' + profileGame();
+    }
+
+    function loadCalcOwned() {
+        return safeParse(localStorage.getItem(calcOwnedKey())) || {};
+    }
+
+    function saveCalcOwned() {
+        localStorage.setItem(calcOwnedKey(), JSON.stringify(calcState.owned || {}));
+    }
+
+    function applyCalcOwnedDefaults() {
+        var owned = calcState.owned;
+        var resource = calcState.resource || {};
+        if (owned.mora === undefined) {
+            owned.mora = Number(resource.mora) || 0;
+        }
+        if (owned.heroWit === undefined) {
+            owned.heroWit = Number(resource.heroWit) || 0;
+        }
+        if (owned.adventurerExp === undefined) {
+            owned.adventurerExp = Number(resource.adventurerExp) || 0;
+        }
+        if (owned.wandererAdvice === undefined) {
+            owned.wandererAdvice = Number(resource.wandererAdvice) || 0;
+        }
+        if (owned.weaponExp === undefined) {
+            owned.weaponExp = 0;
+        }
+    }
+
+    function renderCalcModel() {
+        var model = calcState.model;
+        if (!model) {
+            return;
+        }
+        var totals = {};
+        mergeCostItems(totals, model.charPromote.items);
+        mergeCostItems(totals, model.talent.items);
+        mergeCostItems(totals, model.weaponPromote.items);
+
+        var html = '<div class="calc-summary">'
+            + calcSummaryRaw('总摩拉', '<span id="calc-sum-mora">—</span>')
+            + calcSummaryRaw('角色经验', '<span id="calc-sum-exp">—</span>')
+            + calcSummaryRaw('武器经验', '<span id="calc-sum-weapon">—</span>')
+            + calcSummaryRaw('预计树脂', '<span id="calc-sum-resin">—</span>')
+            + calcSummaryRaw('自然回复', '<span id="calc-sum-days">—</span>')
+            + '</div>';
+
+        html += calcMaterialSection('角色突破 · Lv ' + model.from + ' → ' + model.to,
+            model.charPromote.items, model.names, '突破摩拉 ' + fmt(model.charPromote.coin));
+        html += calcMaterialSection('天赋 · ' + (model.talentTo > 1 ? '1 → ' + model.talentTo : '不计算'),
+            model.talent.items, model.names,
+            model.talentTo > 1 ? '天赋摩拉 ' + fmt(model.talent.coin) : '');
+        if (model.weaponExp > 0 || Object.keys(model.weaponPromote.items).length) {
+            html += calcMaterialSection('武器突破 · Lv ' + model.wFrom + ' → ' + model.wTo,
+                model.weaponPromote.items, model.names,
+                '突破摩拉 ' + fmt(model.weaponPromote.coin));
+        }
+
+        html += '<div class="calc-owned"><h4>已有材料 · 还差</h4>'
+            + '<p class="calc-extra">摩拉和经验书默认取自资源页；其他材料按当前背包填写，'
+            + '自动保存在本机当前 UID 档案。</p>'
+            + '<div class="calc-owned-list">'
+            + ownedRow('mora', '摩拉', model.totalMora, true)
+            + ownedRow('heroWit', '大英雄的经验', 0, false, '20,000 经验/本')
+            + ownedRow('adventurerExp', '冒险家的经验', 0, false, '5,000 经验/本')
+            + ownedRow('wandererAdvice', '流浪者的经验', 0, false, '1,000 经验/本')
+            + (model.weaponExp > 0 ? ownedRow('weaponExp', '已有武器经验', model.weaponExp, true) : '')
+            + materialRows(totals, model.names).map(function (row) {
+                return ownedRow(String(row.id), row.name, row.count, true);
+            }).join('')
+            + '</div>'
+            + '<div class="panel-actions" style="margin-top:10px">'
+            + '<button class="btn btn-primary btn-sm" id="calc-sync-inventory" type="button">'
+            + '同步背包</button>'
+            + '<button class="btn btn-text btn-sm" id="calc-sync-resource" type="button">'
+            + '从资源同步摩拉 / 经验书</button>'
+            + '<span class="calc-sync-status" id="calc-sync-status"></span>'
+            + '</div></div>';
+
+        html += '<p class="calc-note">树脂估算：首领 40/次、天赋/武器本 20/次、周本 30/次、地脉 20/次；'
+            + '按剩余材料折算，实际以游戏内为准。武器经验按满级总量线性估算。</p>';
+        model.box.innerHTML = html;
+        refreshCalcRemaining();
+    }
+
+    function calcSummaryRaw(label, html) {
+        return '<div class="calc-summary-item"><span>' + esc(label) + '</span>'
+            + '<strong>' + html + '</strong></div>';
+    }
+
+    function ownedRow(key, label, need, showNeed, note) {
+        var owned = calcState.owned || {};
+        var value = Number(owned[key]) || 0;
+        return '<div class="calc-owned-row" data-need-row="' + esc(key) + '">'
+            + '<span class="calc-owned-name">' + esc(label)
+            + (note ? '<em>' + esc(note) + '</em>' : '') + '</span>'
+            + (showNeed ? '<span class="calc-owned-need">需 ' + fmt(need) + '</span>' : '<span></span>')
+            + '<input type="number" min="0" class="calc-owned-input" data-calc-owned="'
+            + esc(key) + '" value="' + value + '"/>'
+            + '<span class="calc-left" data-calc-left="' + esc(key) + '"></span>'
+            + '</div>';
+    }
+
+    function refreshCalcRemaining() {
+        var model = calcState.model;
+        if (!model) {
+            return;
+        }
+        var owned = calcState.owned || {};
+        var bookExp = (Number(owned.heroWit) || 0) * 20000
+            + (Number(owned.adventurerExp) || 0) * 5000
+            + (Number(owned.wandererAdvice) || 0) * 1000;
+        var charLeft = Math.max(0, model.charExp - bookExp);
+        var weaponLeft = Math.max(0, model.weaponExp - (Number(owned.weaponExp) || 0));
+        var lack = calcState.syncedLack || {};
+        var moraLeft = lack['202'] !== undefined
+            ? Math.max(0, Number(lack['202']) || 0)
+            : Math.max(0, model.totalMora - (Number(owned.mora) || 0));
+
+        setCalcText('calc-sum-mora', '还差 ' + fmt(moraLeft) + ' / 需 ' + fmt(model.totalMora));
+        setCalcText('calc-sum-exp', '还差 ' + fmt(charLeft) + ' / 需 ' + fmt(model.charExp));
+        setCalcText('calc-sum-weapon', model.weaponExp > 0
+            ? '还差 ' + fmt(weaponLeft) + ' / 需 ' + fmt(model.weaponExp)
+            : '—');
+
+        document.querySelectorAll('[data-calc-left]').forEach(function (el) {
+            var key = el.getAttribute('data-calc-left');
+            if (key === 'mora') {
+                el.textContent = '还差 ' + fmt(moraLeft);
+                return;
+            }
+            if (key === 'weaponExp') {
+                el.textContent = model.weaponExp > 0 ? '还差 ' + fmt(weaponLeft) : '';
+                return;
+            }
+            if (key === 'heroWit' || key === 'adventurerExp' || key === 'wandererAdvice') {
+                el.textContent = '';
+                return;
+            }
+            var row = el.closest ? el.closest('[data-need-row]') : null;
+            var needText = row ? row.querySelector('.calc-owned-need') : null;
+            var need = needText ? Number(needText.textContent.replace(/[^\d]/g, '')) : 0;
+            var official = calcState.syncedLack && calcState.syncedLack[key];
+            var left = official !== undefined
+                ? Math.max(0, Number(official) || 0)
+                : Math.max(0, need - (Number(owned[key]) || 0));
+            el.textContent = need > 0 ? (left > 0 ? '还差 ' + fmt(left) : '已足够') : '';
+        });
+
+        var resin = estimateResinRemaining(model, owned, charLeft, weaponLeft);
+        setCalcText('calc-sum-resin', fmt(resin));
+        setCalcText('calc-sum-days', resin > 0 ? Math.ceil(resin / 180) + ' 天' : '—');
+    }
+
+    function syncInventoryFromMihoyo(button) {
+        var model = calcState.model;
+        if (!model || !model.avatarId) {
+            toast('请先选择角色并计算', 'error');
+            return;
+        }
+        var status = document.getElementById('calc-sync-status');
+        if (status) {
+            status.textContent = '正在同步背包…';
+        }
+        button.disabled = true;
+        var body = {
+            avatarId: model.avatarId,
+            avatarLevelCurrent: model.from,
+            avatarLevelTarget: model.to,
+            element: model.element,
+            talentTarget: model.talentTo,
+            weaponId: model.weaponId || null,
+            weaponLevelCurrent: model.wFrom,
+            weaponLevelTarget: model.wTo
+        };
+        api('/api/mihoyo/inventory-sync', { method: 'POST', body: body })
+            .then(function (data) {
+                var owned = (data && data.owned) || {};
+                var count = 0;
+                Object.keys(owned).forEach(function (id) {
+                    var value = Math.max(0, Number(owned[id]) || 0);
+                    if (id === '202') {
+                        calcState.owned.mora = value;
+                    } else if (id === '104003') {
+                        calcState.owned.heroWit = value;
+                    } else if (id === '104002') {
+                        calcState.owned.adventurerExp = value;
+                    } else if (id === '104001') {
+                        calcState.owned.wandererAdvice = value;
+                    } else {
+                        calcState.owned[id] = value;
+                    }
+                    count++;
+                });
+                saveCalcOwned();
+                updateCalcInputs();
+                calcState.syncedLack = (data && data.lack) || {};
+                refreshCalcRemaining();
+                if (status) {
+                    status.textContent = '背包已同步 · ' + new Date().toLocaleTimeString();
+                }
+                toast('背包同步成功：' + count + ' 项材料');
+            })
+            .catch(function (err) {
+                if (status) {
+                    status.textContent = '同步失败：' + (err.message || '请检查米游社绑定');
+                }
+                toast(err.message || '同步背包失败', 'error');
+            })
+            .then(function () {
+                button.disabled = false;
+            });
+    }
+
+    function updateCalcInputs() {
+        var box = $('#calc-result');
+        if (!box) {
+            return;
+        }
+        Array.prototype.forEach.call(box.querySelectorAll('[data-calc-owned]'), function (input) {
+            var key = input.getAttribute('data-calc-owned');
+            if (calcState.owned && calcState.owned[key] !== undefined) {
+                input.value = calcState.owned[key];
+            }
+        });
+    }
+
+    function setCalcText(id, text) {
+        var el = document.getElementById(id);
+        if (el) {
+            el.textContent = text;
+        }
+    }
+
+    function calcSummaryItem(label, value) {
+        return '<div class="calc-summary-item"><span>' + esc(label) + '</span>'
+            + '<strong>' + esc(value) + '</strong></div>';
+    }
+
+    function calcMaterialSection(title, items, names, extra) {
+        var list = materialRows(items, names);
+        if (!list.length) {
+            return '';
+        }
+        return '<div class="calc-section"><h4>' + esc(title) + '</h4>'
+            + (extra ? '<p class="calc-extra">' + esc(extra) + '</p>' : '')
+            + '<div class="calc-items">' + list.map(function (row) {
+                return '<div class="calc-item"><span>' + esc(row.name) + '</span>'
+                    + '<b>×' + fmt(row.count) + '</b></div>';
+            }).join('') + '</div></div>';
+    }
+
+    function materialRows(items, names) {
+        return Object.keys(items || {}).map(function (id) {
+            var info = (names && names[id]) || {};
+            return {
+                id: id,
+                name: info.name || ('材料 ' + id),
+                rank: Number(info.rank) || 0,
+                count: Number(items[id]) || 0
+            };
+        }).filter(function (row) {
+            return row.count > 0;
+        }).sort(function (a, b) {
+            if (a.rank !== b.rank) {
+                return b.rank - a.rank;
+            }
+            return a.name.localeCompare(b.name, 'zh-Hans-CN');
+        });
+    }
+
+    function sumPromoteCost(promote, from, to) {
+        var result = { items: {}, coin: 0 };
+        (promote || []).forEach(function (item) {
+            var max = Number(item.unlockMaxLevel) || 0;
+            if (max <= from || max > to) {
+                return;
+            }
+            result.coin += Number(item.coinCost) || 0;
+            mergeCostItems(result.items, item.costItems);
+        });
+        return result;
+    }
+
+    function sumTalentCost(talents, target) {
+        var result = { items: {}, coin: 0 };
+        Object.keys(talents || {}).forEach(function (key) {
+            var promote = talents[key] && talents[key].promote;
+            Object.keys(promote || {}).forEach(function (level) {
+                var value = Number(level);
+                var data = promote[level];
+                if (value < 2 || value > target || !data || !data.costItems) {
+                    return;
+                }
+                result.coin += Number(data.coinCost) || 0;
+                mergeCostItems(result.items, data.costItems);
+            });
+        });
+        return result;
+    }
+
+    function mergeCostItems(target, source) {
+        Object.keys(source || {}).forEach(function (id) {
+            target[id] = (target[id] || 0) + (Number(source[id]) || 0);
+        });
+    }
+
+    function weaponExpFor(rank, from, to) {
+        var totals = { 5: 9064450, 4: 6291600, 3: 3996450, 2: 1998725, 1: 999625 };
+        var total = totals[Number(rank)] || totals[3];
+        if (to <= from) {
+            return 0;
+        }
+        return Math.round(total * (to - from) / 89);
+    }
+
+    function estimateResinRemaining(model, owned, charLeft, weaponLeft) {
+        var boss = sumRemaining(model.charPromote.items, owned, /^113/);
+        var books = sumRemaining(model.talent.items, owned, /^1043/);
+        var weekly = sumRemaining(model.talent.items, owned, /^113/);
+        var weaponMats = sumRemaining(model.weaponPromote.items, owned, /^114/);
+        var exp = charLeft + weaponLeft;
+        var total = 0;
+        if (boss > 0) {
+            total += Math.ceil(boss / 1.5) * 40;
+        }
+        if (books > 0) {
+            total += Math.ceil(books / 2.2) * 20;
+        }
+        if (weekly > 0) {
+            total += Math.ceil(weekly / 1.5) * 30;
+        }
+        if (weaponMats > 0) {
+            total += Math.ceil(weaponMats / 2.2) * 20;
+        }
+        if (exp > 0) {
+            total += Math.ceil(exp / 110000) * 20;
+        }
+        return total;
+    }
+
+    function sumRemaining(items, owned, pattern) {
+        var total = 0;
+        Object.keys(items || {}).forEach(function (id) {
+            if (id === '104319' || !pattern.test(id)) {
+                return;
+            }
+            var official = calcState.syncedLack && calcState.syncedLack[id];
+            var left = official !== undefined
+                ? Math.max(0, Number(official) || 0)
+                : Math.max(0, (Number(items[id]) || 0) - (Number(owned[id]) || 0));
+            total += left;
+        });
+        return total;
     }
 
     function luckPanelHtml(data) {
@@ -2352,6 +3143,11 @@
 
                 + statsSection('resource', tab)
                 + resourcePanelHtml()
+                + '</div>'
+
+                + statsSection('character', tab)
+                + '<div id="stats-character" class="stats-character">'
+                + '<div class="loading">加载角色面板…</div></div>'
                 + '</div>';
 
             bindStatsTabs();
@@ -2362,11 +3158,849 @@
             bindCalendar(data);
             bindStatsDelegates();
             applyStatsScope(activePool);
+            if (tab === 'character') {
+                loadCharacterPanel();
+            }
         }).catch(function (err) {
             if (state.token) {
                 el.innerHTML = errorHtml(err);
             }
         });
+    }
+
+    /* ---------------- 角色面板 / 已装备圣遗物 ---------------- */
+
+    var charPanelState = { list: null, avatarId: null, detail: null };
+    var PANEL_TARGET_DEFAULT = { cr: 60, cd: 120, atk: 100, er: 120, em: 100 };
+    var PROP_LABELS = {
+        FIGHT_PROP_HP: '生命值',
+        FIGHT_PROP_ATTACK: '攻击力',
+        FIGHT_PROP_DEFENSE: '防御力',
+        FIGHT_PROP_HP_PERCENT: '生命值%',
+        FIGHT_PROP_ATTACK_PERCENT: '攻击力%',
+        FIGHT_PROP_DEFENSE_PERCENT: '防御力%',
+        FIGHT_PROP_CRITICAL: '暴击率',
+        FIGHT_PROP_CRITICAL_HURT: '暴击伤害',
+        FIGHT_PROP_CHARGE_EFFICIENCY: '元素充能效率',
+        FIGHT_PROP_ELEMENT_MASTERY: '元素精通',
+        FIGHT_PROP_FIRE_ADD_HURT: '火元素伤害加成',
+        FIGHT_PROP_WATER_ADD_HURT: '水元素伤害加成',
+        FIGHT_PROP_WIND_ADD_HURT: '风元素伤害加成',
+        FIGHT_PROP_ICE_ADD_HURT: '冰元素伤害加成',
+        FIGHT_PROP_ROCK_ADD_HURT: '岩元素伤害加成',
+        FIGHT_PROP_GRASS_ADD_HURT: '草元素伤害加成',
+        FIGHT_PROP_ELEC_ADD_HURT: '雷元素伤害加成',
+        FIGHT_PROP_PHYSICAL_ADD_HURT: '物理伤害加成'
+    };
+    var PERCENT_PROPS = {
+        FIGHT_PROP_HP_PERCENT: 1,
+        FIGHT_PROP_ATTACK_PERCENT: 1,
+        FIGHT_PROP_DEFENSE_PERCENT: 1,
+        FIGHT_PROP_CRITICAL: 1,
+        FIGHT_PROP_CRITICAL_HURT: 1,
+        FIGHT_PROP_CHARGE_EFFICIENCY: 1,
+        FIGHT_PROP_FIRE_ADD_HURT: 1,
+        FIGHT_PROP_WATER_ADD_HURT: 1,
+        FIGHT_PROP_WIND_ADD_HURT: 1,
+        FIGHT_PROP_ICE_ADD_HURT: 1,
+        FIGHT_PROP_ROCK_ADD_HURT: 1,
+        FIGHT_PROP_GRASS_ADD_HURT: 1,
+        FIGHT_PROP_ELEC_ADD_HURT: 1,
+        FIGHT_PROP_PHYSICAL_ADD_HURT: 1
+    };
+
+    function panelNum(value) {
+        return Number(value) || 0;
+    }
+
+    function panelPercent(value) {
+        return panelNum(value) * 100;
+    }
+
+    function panelPropText(type, value) {
+        if (PERCENT_PROPS[type]) {
+            return panelPercent(value).toFixed(1) + '%';
+        }
+        return fmt(Math.round(panelNum(value)));
+    }
+
+    function panelPropLabel(type) {
+        return PROP_LABELS[type] || (type || '属性');
+    }
+
+    function charPanelPropMap(detail) {
+        var map = {};
+        (detail && detail.prop ? detail.prop : []).forEach(function (item) {
+            if (item && item.property_type) {
+                map[item.property_type] = panelNum(item.final_value);
+            }
+        });
+        return map;
+    }
+
+    function loadCharacterPanel() {
+        var box = $('#stats-character');
+        if (!box) {
+            return;
+        }
+        if (state.game !== 'genshin') {
+            box.innerHTML = '<p class="empty">角色面板目前仅支持原神</p>';
+            return;
+        }
+        if (!state.profileUid) {
+            box.innerHTML = '<section class="panel"><p class="panel-desc">'
+                + '角色面板需要绑定具体 UID 档案。请先在顶部添加或切换到具体 UID，再绑定米游社。</p>'
+                + '<div class="panel-actions"><button class="btn btn-primary btn-sm" '
+                + 'id="char-add-uid" type="button">添加 UID 档案</button></div></section>';
+            var add = $('#char-add-uid');
+            if (add) {
+                add.addEventListener('click', promptAddProfile);
+            }
+            return;
+        }
+        if (charPanelState.list) {
+            renderCharacterShell(box);
+            return;
+        }
+        box.innerHTML = '<div class="loading">正在读取角色列表…</div>';
+        api('/api/mihoyo/characters').then(function (data) {
+            var list = (data && (data.avatars || data.list)) || [];
+            charPanelState.list = list;
+            if (!list.length) {
+                box.innerHTML = '<p class="empty">账号里还没有可展示的角色</p>';
+                return;
+            }
+            if (!charPanelState.avatarId) {
+                charPanelState.avatarId = list[0].id;
+            }
+            renderCharacterShell(box);
+            loadCharacterDetail(charPanelState.avatarId);
+        }).catch(function (err) {
+            box.innerHTML = '<section class="panel"><p class="panel-desc">'
+                + esc(err.message || '读取角色列表失败')
+                + '</p><div class="panel-actions"><button class="btn btn-outline btn-sm" '
+                + 'id="char-retry" type="button">重试</button></div></section>';
+            var retry = $('#char-retry');
+            if (retry) {
+                retry.addEventListener('click', function () {
+                    charPanelState.list = null;
+                    loadCharacterPanel();
+                });
+            }
+        });
+    }
+
+    function renderCharacterShell(box) {
+        var list = (charPanelState.list || []).slice().sort(function (a, b) {
+            return (b.level || 0) - (a.level || 0);
+        });
+        var options = list.map(function (item) {
+            return '<option value="' + item.id + '"'
+                + (item.id === charPanelState.avatarId ? ' selected' : '') + '>'
+                + esc(item.name || ('角色 ' + item.id)) + ' · Lv.' + (item.level || 1) + '</option>';
+        }).join('');
+        box.innerHTML = '<section class="panel char-panel">'
+            + '<div class="char-panel-head">'
+            + '<h3>角色面板<span class="pool-tag">官方详情</span></h3>'
+            + '<label class="field char-picker"><span>选择角色</span>'
+            + '<select id="char-panel-select">' + options + '</select></label>'
+            + '</div>'
+            + '<div id="char-panel-detail" class="char-panel-detail">'
+            + '<div class="loading">加载角色详情…</div></div>'
+            + '</section>';
+        var select = $('#char-panel-select');
+        if (select) {
+            select.addEventListener('change', function () {
+                charPanelState.avatarId = Number(select.value);
+                charPanelState.detail = null;
+                loadCharacterDetail(charPanelState.avatarId);
+            });
+        }
+        if (charPanelState.detail) {
+            renderCharacterDetail();
+        }
+    }
+
+    function loadCharacterDetail(avatarId) {
+        var box = $('#char-panel-detail');
+        if (!box) {
+            return;
+        }
+        box.innerHTML = '<div class="loading">加载角色详情…</div>';
+        api('/api/mihoyo/character-detail?avatarId=' + avatarId).then(function (data) {
+            var list = data && (data.list || data.avatars);
+            var detail = Array.isArray(list) ? list[0] : (data || {});
+            charPanelState.detail = detail;
+            renderCharacterDetail();
+        }).catch(function (err) {
+            box.innerHTML = '<p class="empty">' + esc(err.message || '读取角色详情失败') + '</p>';
+        });
+    }
+
+    function charPanelTargetKey(avatarId) {
+        return 'sg_panel_target_' + storageUser() + '_' + profileGame() + '_' + avatarId;
+    }
+
+    function loadCharPanelTargets(avatarId) {
+        var saved = safeParse(localStorage.getItem(charPanelTargetKey(avatarId))) || {};
+        return Object.assign({}, PANEL_TARGET_DEFAULT, saved);
+    }
+
+    function saveCharPanelTargets(avatarId, targets) {
+        localStorage.setItem(charPanelTargetKey(avatarId), JSON.stringify(targets));
+    }
+
+    function renderCharacterDetail() {
+        var box = $('#char-panel-detail');
+        var detail = charPanelState.detail;
+        if (!box || !detail) {
+            return;
+        }
+        var char = (charPanelState.list || []).filter(function (item) {
+            return item.id === charPanelState.avatarId;
+        })[0] || {};
+        var props = charPanelPropMap(detail);
+        var weapon = detail.weapon || {};
+        var artifacts = detail.reliquary_list || [];
+        var targets = loadCharPanelTargets(charPanelState.avatarId);
+        var elemental = elementalBonus(props);
+
+        var html = '<div class="char-hero">'
+            + '<div class="char-hero-main">'
+            + (char.icon ? '<img class="char-hero-avatar" src="' + esc(char.icon) + '" alt=""/ >' : '')
+            + '<div><strong>' + esc(char.name || '角色') + '</strong>'
+            + '<span>Lv.' + esc(String(char.level || '')) + ' · ' + esc(char.element || '')
+            + '</span></div></div>'
+            + '<div class="char-hero-meta">'
+            + '<span>命座 ' + esc(String(char.actived_constellation_num || 0)) + '</span>'
+            + '<span>好感 ' + esc(String(char.fetter || 0)) + '</span>'
+            + '</div></div>';
+
+        html += '<div class="char-stats">'
+            + charPanelStat('生命值', fmt(Math.round(panelNum(props.FIGHT_PROP_HP))))
+            + charPanelStat('攻击力', fmt(Math.round(panelNum(props.FIGHT_PROP_ATTACK))))
+            + charPanelStat('防御力', fmt(Math.round(panelNum(props.FIGHT_PROP_DEFENSE))))
+            + charPanelStat('暴击率', panelPercent(props.FIGHT_PROP_CRITICAL).toFixed(1) + '%')
+            + charPanelStat('暴击伤害', panelPercent(props.FIGHT_PROP_CRITICAL_HURT).toFixed(1) + '%')
+            + charPanelStat('元素充能', panelPercent(props.FIGHT_PROP_CHARGE_EFFICIENCY).toFixed(1) + '%')
+            + charPanelStat('元素精通', fmt(Math.round(panelNum(props.FIGHT_PROP_ELEMENT_MASTERY))))
+            + charPanelStat('元素伤害', elemental)
+            + '</div>';
+
+        html += charWeaponHtml(weapon);
+        html += charTargetsHtml(props, targets);
+        html += charArtifactsHtml(artifacts, props);
+        html += charSimulationHtml(weapon, props);
+        box.innerHTML = html;
+        bindCharPanelTargets(props);
+        bindCharSimulation(props);
+    }
+
+    function charPanelStat(label, value) {
+        return '<div class="char-stat"><span>' + esc(label) + '</span>'
+            + '<strong>' + esc(value) + '</strong></div>';
+    }
+
+    function elementalBonus(props) {
+        var best = 0;
+        Object.keys(props).forEach(function (key) {
+            if (key.indexOf('_ADD_HURT') >= 0 && key !== 'FIGHT_PROP_PHYSICAL_ADD_HURT') {
+                best = Math.max(best, panelPercent(props[key]));
+            }
+        });
+        return best > 0 ? best.toFixed(1) + '%' : '—';
+    }
+
+    function charWeaponHtml(weapon) {
+        if (!weapon || !weapon.name) {
+            return '';
+        }
+        var main = weapon.main_property || {};
+        var sub = weapon.sub_property || {};
+        return '<div class="char-weapon">'
+            + '<div class="char-weapon-name"><strong>' + esc(weapon.name) + '</strong>'
+            + '<span>Lv.' + esc(String(weapon.level || ''))
+            + ' · 精炼 ' + esc(String(weapon.affix_level || 1)) + '</span></div>'
+            + '<div class="char-weapon-stats">'
+            + '<span>' + esc(panelPropLabel(main.property_type)) + ' '
+            + esc(panelPropText(main.property_type, main.final_value)) + '</span>'
+            + (sub.property_type ? '<span>' + esc(panelPropLabel(sub.property_type)) + ' '
+                + esc(panelPropText(sub.property_type, sub.final_value)) + '</span>' : '')
+            + '</div></div>';
+    }
+
+    function charTargetsHtml(props, targets) {
+        var rows = [
+            { key: 'cr', label: '暴击率', current: panelPercent(props.FIGHT_PROP_CRITICAL), unit: '%' },
+            { key: 'cd', label: '暴击伤害', current: panelPercent(props.FIGHT_PROP_CRITICAL_HURT), unit: '%' },
+            { key: 'atk', label: '攻击力%', current: panelPercent(props.FIGHT_PROP_ATTACK_PERCENT), unit: '%' },
+            { key: 'er', label: '元素充能', current: panelPercent(props.FIGHT_PROP_CHARGE_EFFICIENCY), unit: '%' },
+            { key: 'em', label: '元素精通', current: panelNum(props.FIGHT_PROP_ELEMENT_MASTERY), unit: '' }
+        ];
+        return '<div class="char-targets"><h4>毕业目标</h4>'
+            + '<p class="panel-desc">按当前角色保存；修改目标后立即显示差距，仅作为个人参考。</p>'
+            + rows.map(function (row) {
+                var target = panelNum(targets[row.key]);
+                var diff = target - row.current;
+                var diffText = diff <= 0 ? '已达标' : '还差 ' + diff.toFixed(1) + row.unit;
+                return '<div class="char-target-row" data-target-row="' + row.key + '">'
+                    + '<span>' + esc(row.label) + '</span>'
+                    + '<em>当前 ' + row.current.toFixed(1) + row.unit + '</em>'
+                    + '<input type="number" step="0.1" data-char-target="' + row.key
+                    + '" value="' + target + '"/>'
+                    + '<b data-target-diff="' + row.key + '">' + esc(diffText) + '</b>'
+                    + '</div>';
+            }).join('') + '</div>';
+    }
+
+    function bindCharPanelTargets(props) {
+        var box = $('#char-panel-detail');
+        if (!box) {
+            return;
+        }
+        var targets = loadCharPanelTargets(charPanelState.avatarId);
+        Array.prototype.forEach.call(box.querySelectorAll('[data-char-target]'), function (input) {
+            input.addEventListener('input', function () {
+                var key = input.getAttribute('data-char-target');
+                targets[key] = panelNum(input.value);
+                saveCharPanelTargets(charPanelState.avatarId, targets);
+                var currentMap = {
+                    cr: panelPercent(props.FIGHT_PROP_CRITICAL),
+                    cd: panelPercent(props.FIGHT_PROP_CRITICAL_HURT),
+                    atk: panelPercent(props.FIGHT_PROP_ATTACK_PERCENT),
+                    er: panelPercent(props.FIGHT_PROP_CHARGE_EFFICIENCY),
+                    em: panelNum(props.FIGHT_PROP_ELEMENT_MASTERY)
+                };
+                var unit = key === 'em' ? '' : '%';
+                var diff = targets[key] - currentMap[key];
+                var el = box.querySelector('[data-target-diff="' + key + '"]');
+                if (el) {
+                    el.textContent = diff <= 0 ? '已达标' : '还差 ' + diff.toFixed(1) + unit;
+                    el.classList.toggle('ok', diff <= 0);
+                }
+            });
+        });
+    }
+
+    function charArtifactsHtml(artifacts, props) {
+        if (!artifacts || !artifacts.length) {
+            return '<div class="char-artifacts"><h4>已装备圣遗物</h4>'
+                + '<p class="panel-desc">该角色没有可展示的圣遗物，或接口未返回。</p></div>';
+        }
+        var slots = { 1: '生之花', 2: '死之羽', 3: '时之沙', 4: '空之杯', 5: '理之冠' };
+        var cards = artifacts.map(function (art) {
+            var main = art.main_property || {};
+            var subs = art.sub_property_list || [];
+            var cv = 0;
+            subs.forEach(function (sub) {
+                if (sub.property_type === 'FIGHT_PROP_CRITICAL') {
+                    cv += panelPercent(sub.final_value) * 2;
+                } else if (sub.property_type === 'FIGHT_PROP_CRITICAL_HURT') {
+                    cv += panelPercent(sub.final_value);
+                }
+            });
+            return '<div class="char-artifact">'
+                + '<div class="char-artifact-head">'
+                + '<strong>' + esc(art.name || '圣遗物') + '</strong>'
+                + '<span>' + esc((art.set && art.set.name) || '') + '</span>'
+                + '</div>'
+                + '<div class="char-artifact-main">'
+                + esc(slots[art.pos] || '') + ' · ' + esc(panelPropLabel(main.property_type)) + ' '
+                + esc(panelPropText(main.property_type, main.final_value))
+                + '</div>'
+                + '<div class="char-artifact-subs">'
+                + subs.map(function (sub) {
+                    return '<span>' + esc(panelPropLabel(sub.property_type)) + ' '
+                        + esc(panelPropText(sub.property_type, sub.final_value)) + '</span>';
+                }).join('')
+                + '</div>'
+                + '<div class="char-artifact-foot"><span>Lv.' + esc(String(art.level || 0))
+                + '</span><b>双爆 ' + cv.toFixed(1) + '</b></div>'
+                + '</div>';
+        }).join('');
+        return '<div class="char-artifacts"><h4>已装备圣遗物</h4>'
+            + '<div class="char-artifact-grid">' + cards + '</div></div>';
+    }
+
+    function charSimulationHtml(weapon, props) {
+        var main = (weapon && weapon.main_property) || {};
+        var sub = (weapon && weapon.sub_property) || {};
+        var base = Math.round(panelNum(main.final_value));
+        var subType = sub.property_type || 'none';
+        var subValue = PERCENT_PROPS[subType] ? panelPercent(sub.final_value) : panelNum(sub.final_value);
+        return '<div class="char-sim"><h4>换武器模拟</h4>'
+            + '<p class="panel-desc">官方只提供已装备武器；输入新武器满级基础攻击与副属性，估算面板变化。</p>'
+            + '<div class="char-sim-grid">'
+            + '<label class="field"><span>新武器基础攻击</span>'
+            + '<input id="char-sim-base" type="number" value="' + base + '"/></label>'
+            + '<label class="field"><span>新武器副属性</span>'
+            + '<select id="char-sim-type">'
+            + '<option value="none">无</option>'
+            + '<option value="cr"' + (subType === 'FIGHT_PROP_CRITICAL' ? ' selected' : '') + '>暴击率</option>'
+            + '<option value="cd"' + (subType === 'FIGHT_PROP_CRITICAL_HURT' ? ' selected' : '') + '>暴击伤害</option>'
+            + '<option value="atk"' + (subType === 'FIGHT_PROP_ATTACK_PERCENT' ? ' selected' : '') + '>攻击力%</option>'
+            + '<option value="er"' + (subType === 'FIGHT_PROP_CHARGE_EFFICIENCY' ? ' selected' : '') + '>元素充能</option>'
+            + '<option value="em"' + (subType === 'FIGHT_PROP_ELEMENT_MASTERY' ? ' selected' : '') + '>元素精通</option>'
+            + '</select></label>'
+            + '<label class="field"><span>副属性数值</span>'
+            + '<input id="char-sim-value" type="number" step="0.1" value="'
+            + subValue.toFixed(1) + '"/></label>'
+            + '</div>'
+            + '<div id="char-sim-result" class="char-sim-result"></div>'
+            + '</div>';
+    }
+
+    function bindCharSimulation(props) {
+        var baseInput = $('#char-sim-base');
+        var typeInput = $('#char-sim-type');
+        var valueInput = $('#char-sim-value');
+        var out = $('#char-sim-result');
+        if (!baseInput || !typeInput || !valueInput || !out) {
+            return;
+        }
+        function refresh() {
+            var detail = charPanelState.detail || {};
+            var weapon = detail.weapon || {};
+            var currentBase = panelNum((weapon.main_property || {}).final_value);
+            var newBase = panelNum(baseInput.value);
+            var type = typeInput.value;
+            var value = panelNum(valueInput.value);
+            var atk = panelNum(props.FIGHT_PROP_ATTACK) - currentBase + newBase;
+            var cr = panelPercent(props.FIGHT_PROP_CRITICAL);
+            var cd = panelPercent(props.FIGHT_PROP_CRITICAL_HURT);
+            var er = panelPercent(props.FIGHT_PROP_CHARGE_EFFICIENCY);
+            var em = panelNum(props.FIGHT_PROP_ELEMENT_MASTERY);
+            var atkPct = panelPercent(props.FIGHT_PROP_ATTACK_PERCENT);
+            if (type === 'cr') {
+                cr += value;
+            } else if (type === 'cd') {
+                cd += value;
+            } else if (type === 'er') {
+                er += value;
+            } else if (type === 'em') {
+                em += value;
+            } else if (type === 'atk') {
+                atkPct += value;
+                atk = atk * (1 + value / 100);
+            }
+            out.innerHTML = '模拟面板：攻击力 <strong>' + fmt(Math.round(atk))
+                + '</strong> · 暴击率 <strong>' + cr.toFixed(1) + '%</strong>'
+                + ' · 暴击伤害 <strong>' + cd.toFixed(1) + '%</strong>'
+                + ' · 充能 <strong>' + er.toFixed(1) + '%</strong>'
+                + ' · 精通 <strong>' + fmt(Math.round(em)) + '</strong>'
+                + (atkPct > 0 ? ' · 攻击力% <strong>' + atkPct.toFixed(1) + '%</strong>' : '');
+        }
+        [baseInput, typeInput, valueInput].forEach(function (el) {
+            el.addEventListener('input', refresh);
+            el.addEventListener('change', refresh);
+        });
+        refresh();
+    }
+
+    /* ---------------- 成就管理 ---------------- */
+
+    var ACH_CATALOG_KEY = 'sg_ach_catalog';
+    var ACH_RENDER_LIMIT = 300;
+    var achState = {
+        categories: [],
+        all: [],
+        status: {},
+        manual: {},
+        synced: false,
+        category: '',
+        filter: 'all',
+        keyword: ''
+    };
+
+    function loadAchievements() {
+        var el = $('#view-achievements');
+        if (!el) {
+            return;
+        }
+        if (state.game !== 'genshin') {
+            el.innerHTML = '<div class="page-head"><div><p class="eyebrow">Achievements</p>'
+                + '<h2>成就管理</h2><p class="sub">当前仅支持原神成就同步</p></div></div>'
+                + '<section class="panel"><p class="panel-desc" style="margin:0">'
+                + '星穹铁道成就暂未接入，切换到原神后可使用。</p></section>';
+            return;
+        }
+        el.innerHTML = '<div class="loading">正在加载成就图鉴…</div>';
+        achState.manual = loadAchievementManual();
+        var catalogTask = loadAchievementCatalog();
+        var statusTask = state.profileUid
+            ? api('/api/mihoyo/achievements').catch(function () {
+                return null;
+            })
+            : Promise.resolve(null);
+        Promise.all([catalogTask, statusTask]).then(function (results) {
+            applyAchievementCatalog(results[0]);
+            achState.status = extractAchievementStatus(results[1]);
+            achState.synced = !!results[1];
+            bindAchievements(el);
+            renderAchievements(el);
+        }).catch(function (err) {
+            el.innerHTML = errorHtml(err);
+        });
+    }
+
+    function loadAchievementCatalog() {
+        var cached = safeParse(localStorage.getItem(ACH_CATALOG_KEY));
+        if (cached && cached.at && Date.now() - cached.at < 86400000 && cached.data) {
+            return Promise.resolve(cached.data);
+        }
+        return fetch('https://gi.yatta.moe/api/v2/chs/achievement', {
+            headers: { Accept: 'application/json' }
+        }).then(function (res) {
+            if (!res.ok) {
+                throw new Error('成就图鉴接口返回 ' + res.status);
+            }
+            return res.json();
+        }).then(function (root) {
+            if (!root || Number(root.response) !== 200 || !root.data) {
+                throw new Error('成就图鉴数据格式不正确');
+            }
+            localStorage.setItem(ACH_CATALOG_KEY, JSON.stringify({
+                at: Date.now(),
+                data: root.data
+            }));
+            return root.data;
+        }).catch(function () {
+            throw new Error('无法读取在线成就图鉴，请检查网络后重试');
+        });
+    }
+
+    function applyAchievementCatalog(catalog) {
+        var categories = [];
+        var all = [];
+        Object.keys(catalog || {}).forEach(function (categoryId) {
+            var category = catalog[categoryId] || {};
+            var groups = category.achievementList || {};
+            var items = [];
+            Object.keys(groups).forEach(function (groupId) {
+                var group = groups[groupId] || {};
+                (group.details || []).forEach(function (detail) {
+                    if (!detail || !detail.id) {
+                        return;
+                    }
+                    var item = {
+                        id: String(detail.id),
+                        title: detail.title || group.title || '未命名成就',
+                        description: detail.description || '',
+                        progress: Number(detail.progress) || 0,
+                        order: Number(detail.order) || 0,
+                        version: detail.version || group.version || '',
+                        hidden: !!(detail.hidden || detail.isHidden || group.hidden),
+                        rewards: detail.rewards || {},
+                        categoryId: categoryId,
+                        categoryName: category.name || '其他'
+                    };
+                    items.push(item);
+                    all.push(item);
+                });
+            });
+            if (items.length) {
+                items.sort(function (a, b) {
+                    return a.order - b.order;
+                });
+                categories.push({
+                    id: categoryId,
+                    name: category.name || '其他',
+                    order: Number(category.order) || 0,
+                    items: items
+                });
+            }
+        });
+        categories.sort(function (a, b) {
+            return a.order - b.order;
+        });
+        achState.categories = categories;
+        achState.all = all;
+    }
+
+    function extractAchievementStatus(data) {
+        var map = {};
+        if (!data) {
+            return map;
+        }
+        var list = data.achievement_list || data.list || data.achievements || data.items || data;
+        if (Array.isArray(list)) {
+            list.forEach(readStatusItem);
+        } else if (list && typeof list === 'object') {
+            Object.keys(list).forEach(function (key) {
+                var value = list[key];
+                if (value && typeof value === 'object') {
+                    readStatusItem(value);
+                } else if (typeof value === 'boolean') {
+                    map[key] = value;
+                } else if (typeof value === 'number') {
+                    map[key] = value === 1 || value === 2;
+                }
+            });
+        }
+        return map;
+
+        function readStatusItem(item) {
+            var id = item.id || item.achievement_id || item.achievementId;
+            if (!id) {
+                return;
+            }
+            var status = item.status;
+            var done = item.finished === true
+                || item.is_finished === true
+                || status === true
+                || status === 2
+                || status === 'FINISHED'
+                || status === 'finished'
+                || status === 'SUCCESS';
+            map[String(id)] = done;
+        }
+    }
+
+    function achievementManualKey() {
+        return 'sg_ach_manual_' + storageUser() + '_' + profileGame();
+    }
+
+    function loadAchievementManual() {
+        return safeParse(localStorage.getItem(achievementManualKey())) || {};
+    }
+
+    function saveAchievementManual() {
+        localStorage.setItem(achievementManualKey(), JSON.stringify(achState.manual || {}));
+    }
+
+    function achievementDone(id) {
+        if (achState.manual[id] !== undefined) {
+            return !!achState.manual[id];
+        }
+        return !!achState.status[id];
+    }
+
+    function achievementPrimos(item) {
+        var rewards = item.rewards || {};
+        var total = 0;
+        Object.keys(rewards).forEach(function (id) {
+            if (id === '201') {
+                total += Number(rewards[id].count) || 0;
+            }
+        });
+        return total;
+    }
+
+    function bindAchievements(el) {
+        if (el.dataset.achBound === '1') {
+            return;
+        }
+        el.dataset.achBound = '1';
+
+        el.addEventListener('click', function (event) {
+            var target = event.target;
+            var category = target.closest ? target.closest('[data-ach-cat]') : null;
+            if (category) {
+                achState.category = category.getAttribute('data-ach-cat');
+                renderAchievements(el);
+                return;
+            }
+            var toggle = target.closest ? target.closest('[data-ach-toggle]') : null;
+            if (toggle) {
+                var id = toggle.getAttribute('data-ach-toggle');
+                achState.manual[id] = !achievementDone(id);
+                saveAchievementManual();
+                renderAchievements(el);
+                return;
+            }
+            if (target.closest && target.closest('#ach-sync')) {
+                syncAchievements(el, target.closest('#ach-sync'));
+                return;
+            }
+            if (target.closest && target.closest('#ach-refresh')) {
+                localStorage.removeItem(ACH_CATALOG_KEY);
+                loadAchievements();
+                return;
+            }
+            if (target.closest && target.closest('#ach-add-uid')) {
+                promptAddProfile();
+            }
+        });
+
+        el.addEventListener('input', function (event) {
+            if (event.target && event.target.id === 'ach-search') {
+                achState.keyword = event.target.value.trim();
+                updateAchievementList();
+            }
+        });
+
+        el.addEventListener('change', function (event) {
+            if (event.target && event.target.id === 'ach-filter') {
+                achState.filter = event.target.value;
+                updateAchievementList();
+            }
+        });
+    }
+
+    function syncAchievements(el, button) {
+        if (!state.profileUid) {
+            promptAddProfile();
+            return;
+        }
+        button.disabled = true;
+        api('/api/mihoyo/achievements').then(function (data) {
+            achState.status = extractAchievementStatus(data);
+            achState.synced = !!data;
+            renderAchievements(el);
+            toast('成就状态已同步');
+        }).catch(function (err) {
+            toast(err.message || '成就同步失败', 'error');
+        }).then(function () {
+            button.disabled = false;
+        });
+    }
+
+    function filteredAchievements() {
+        var keyword = achState.keyword.toLowerCase();
+        return achState.all.filter(function (item) {
+            if (achState.category && item.categoryId !== achState.category) {
+                return false;
+            }
+            if (achState.filter === 'done' && !achievementDone(item.id)) {
+                return false;
+            }
+            if (achState.filter === 'undone' && achievementDone(item.id)) {
+                return false;
+            }
+            if (achState.filter === 'hidden' && !item.hidden) {
+                return false;
+            }
+            if (keyword) {
+                var text = (item.title + ' ' + item.description).toLowerCase();
+                if (text.indexOf(keyword) < 0) {
+                    return false;
+                }
+            }
+            return true;
+        });
+    }
+
+    function achievementItemHtml(item) {
+        var done = achievementDone(item.id);
+        var primos = achievementPrimos(item);
+        return '<div class="ach-item' + (done ? ' done' : '') + '">'
+            + '<button class="ach-check' + (done ? ' on' : '') + '" type="button"'
+            + ' data-ach-toggle="' + esc(item.id) + '" aria-label="' + (done ? '取消完成' : '标记完成')
+            + '">' + (done ? '✓' : '') + '</button>'
+            + '<div class="ach-main">'
+            + '<div class="ach-title">' + esc(item.title)
+            + (item.version ? '<span class="pool-tag">' + esc(item.version) + '</span>' : '')
+            + (item.hidden ? '<span class="ach-hidden">隐藏</span>' : '')
+            + '</div>'
+            + (item.description ? '<p class="ach-desc">' + esc(item.description) + '</p>' : '')
+            + '<div class="ach-meta">'
+            + (item.progress > 1 ? '<span>目标 ' + fmt(item.progress) + '</span>' : '')
+            + (primos > 0 ? '<span>原石 ×' + fmt(primos) + '</span>' : '')
+            + '<span>' + esc(item.categoryName) + '</span>'
+            + '</div></div>'
+            + '<span class="ach-state">' + (done ? '已完成' : '未完成') + '</span>'
+            + '</div>';
+    }
+
+    function achievementListHtml() {
+        var filtered = filteredAchievements();
+        if (!filtered.length) {
+            return '<p class="empty">没有符合条件的成就</p>';
+        }
+        var shown = filtered.slice(0, ACH_RENDER_LIMIT);
+        var html = shown.map(achievementItemHtml).join('');
+        if (filtered.length > shown.length) {
+            html += '<p class="ach-limit">仅显示前 ' + ACH_RENDER_LIMIT
+                + ' 项，请使用分类或搜索缩小范围。</p>';
+        }
+        return html;
+    }
+
+    function updateAchievementList() {
+        var list = $('#ach-list');
+        if (!list) {
+            return;
+        }
+        list.innerHTML = achievementListHtml();
+        var count = $('#ach-count');
+        if (count) {
+            var filtered = filteredAchievements();
+            count.textContent = '显示 ' + Math.min(filtered.length, ACH_RENDER_LIMIT)
+                + ' / ' + filtered.length + ' 项';
+        }
+    }
+
+    function renderAchievements(el) {
+        var all = achState.all;
+        var done = all.filter(function (item) {
+            return achievementDone(item.id);
+        }).length;
+        var hidden = all.filter(function (item) {
+            return item.hidden;
+        }).length;
+        var primos = all.reduce(function (sum, item) {
+            return sum + achievementPrimos(item);
+        }, 0);
+        var percent = all.length ? Math.round(done * 100 / all.length) : 0;
+        var filtered = filteredAchievements();
+
+        var html = '<div class="page-head">'
+            + '<div><p class="eyebrow">Achievements</p><h2>成就管理</h2>'
+            + '<p class="sub">共 ' + all.length + ' 项 · 已完成 ' + done
+            + ' 项 · 完成度 ' + percent + '%</p></div>'
+            + '<div class="head-actions">'
+            + '<span class="head-badge">已完成 <strong>' + done + '</strong></span>'
+            + (state.profileUid
+                ? '<button class="btn btn-primary btn-sm" id="ach-sync" type="button">同步成就</button>'
+                : '<button class="btn btn-primary btn-sm" id="ach-add-uid" type="button">添加 UID 档案</button>')
+            + '<button class="btn btn-text btn-sm" id="ach-refresh" type="button">刷新图鉴</button>'
+            + '</div></div>';
+
+        html += '<div class="stat-grid">'
+            + statCard('全部成就', fmt(all.length), '原神成就图鉴')
+            + statCard('已完成', fmt(done), '完成度 ' + percent + '%', 'gold')
+            + statCard('未完成', fmt(all.length - done), hidden ? '含隐藏 ' + hidden + ' 项' : '')
+            + statCard('成就原石', fmt(primos), '按图鉴奖励统计')
+            + '</div>';
+
+        var categories = [{ id: '', name: '全部', count: all.length }].concat(
+            achState.categories.map(function (category) {
+                return {
+                    id: category.id,
+                    name: category.name,
+                    count: category.items.filter(function (item) {
+                        return achievementDone(item.id);
+                    }).length + ' / ' + category.items.length
+                };
+            })
+        );
+        html += '<div class="ach-tabs">' + categories.map(function (category) {
+            var active = (category.id || '') === (achState.category || '');
+            return '<button class="ach-tab' + (active ? ' active' : '') + '" type="button"'
+                + ' data-ach-cat="' + esc(category.id) + '">' + esc(category.name)
+                + '<em>' + esc(String(category.count)) + '</em></button>';
+        }).join('') + '</div>';
+
+        html += '<div class="toolbar"><div class="toolbar-filters">'
+            + '<input id="ach-search" class="input ach-search" type="search"'
+            + ' placeholder="搜索成就名称或描述" value="' + esc(achState.keyword) + '"/>'
+            + '<select id="ach-filter" class="input">'
+            + '<option value="all"' + (achState.filter === 'all' ? ' selected' : '') + '>全部状态</option>'
+            + '<option value="undone"' + (achState.filter === 'undone' ? ' selected' : '') + '>未完成</option>'
+            + '<option value="done"' + (achState.filter === 'done' ? ' selected' : '') + '>已完成</option>'
+            + '<option value="hidden"' + (achState.filter === 'hidden' ? ' selected' : '') + '>隐藏成就</option>'
+            + '</select></div>'
+            + '<div class="toolbar-actions"><span id="ach-count" class="ach-count">显示 '
+            + Math.min(filtered.length, ACH_RENDER_LIMIT) + ' / ' + filtered.length + ' 项</span></div>'
+            + '</div>';
+
+        if (!achState.synced) {
+            html += '<p class="ach-banner">未绑定米游社或同步失败：当前使用手动标记。'
+                + '绑定后可点「同步成就」读取官方完成状态。</p>';
+        }
+
+        html += '<div class="ach-list" id="ach-list">' + achievementListHtml() + '</div>';
+        el.innerHTML = html;
     }
 
     /* ---------------- 抽卡记录 ---------------- */
@@ -5323,17 +6957,49 @@
 
     /* ---------------- 收藏图鉴 ---------------- */
 
-    function ownedStorageKeyFor(game) {
-        var uid = (state.user && (state.user.id || state.user.username)) || 'guest';
-        return 'sg_owned_' + uid + '_' + game;
+    function storageUser() {
+        return (state.user && (state.user.id || state.user.username)) || 'guest';
     }
 
-    function ownedStorageKey() {
-        return ownedStorageKeyFor(state.game);
+    function profileStorageKey(kind, base, uid) {
+        return 'sg_' + kind + '_' + storageUser() + '_' + base + '_' + (uid || 'default');
     }
 
-    function loadOwnedDataFor(game) {
-        var raw = safeParse(localStorage.getItem(ownedStorageKeyFor(game))) || {};
+    function legacyOwnedKey(base) {
+        return 'sg_owned_' + storageUser() + '_' + base;
+    }
+
+    /** 备份里的键：genshin 表示默认档案，genshin#uid 表示具体档案 */
+    function profileOfKey(gameKey) {
+        var text = String(gameKey || '');
+        var index = text.indexOf('#');
+        if (index >= 0) {
+            return { base: text.slice(0, index), uid: text.slice(index + 1) };
+        }
+        return { base: baseGameOf(text), uid: '' };
+    }
+
+    /** 当前页面使用的档案：基础游戏名时取当前选中的 UID */
+    function activeProfileOf(game) {
+        var text = String(game || '');
+        var index = text.indexOf('#');
+        if (index >= 0) {
+            return { base: text.slice(0, index), uid: text.slice(index + 1) };
+        }
+        var base = baseGameOf(text);
+        return { base: base, uid: uidForGame(base) };
+    }
+
+    function loadOwnedDataByProfile(base, uid) {
+        var key = profileStorageKey('owned', base, uid);
+        var raw = safeParse(localStorage.getItem(key));
+        if (!raw && !uid) {
+            raw = safeParse(localStorage.getItem(legacyOwnedKey(base)));
+            if (raw) {
+                localStorage.setItem(key, JSON.stringify(raw));
+            }
+        }
+        raw = raw || {};
         return {
             characters4: raw.characters4 || {},
             characters5: raw.characters5 || {},
@@ -5341,26 +7007,42 @@
         };
     }
 
+    function loadOwnedDataFor(game) {
+        var profile = activeProfileOf(game);
+        return loadOwnedDataByProfile(profile.base, profile.uid);
+    }
+
     function loadOwnedData() {
         return loadOwnedDataFor(state.game);
     }
 
-    function saveOwnedData(data) {
-        localStorage.setItem(ownedStorageKey(), JSON.stringify(data));
+    function saveOwnedDataFor(game, data) {
+        var profile = activeProfileOf(game);
+        localStorage.setItem(profileStorageKey('owned', profile.base, profile.uid), JSON.stringify(data));
     }
 
-    /** 全量备份用：两个游戏的手动补充一起打包 */
-    function ownedSnapshotFor(game) {
-        var data = loadOwnedDataFor(game);
-        data.ocr = loadOcrOwnedFor(game);
+    function saveOwnedData(data) {
+        saveOwnedDataFor(state.game, data);
+    }
+
+    /** 全量备份用：默认档案与所有 UID 档案的收藏补充一起打包 */
+    function ownedSnapshotFor(base, uid) {
+        var data = loadOwnedDataByProfile(base, uid);
+        data.ocr = loadOcrOwnedByProfile(base, uid);
         return data;
     }
 
     function ownedSnapshot() {
-        return {
-            genshin: ownedSnapshotFor('genshin'),
-            starrail: ownedSnapshotFor('starrail')
-        };
+        var result = {};
+        ['genshin', 'starrail'].forEach(function (base) {
+            result[base] = ownedSnapshotFor(base, '');
+            (state.profilesAll[base] || []).forEach(function (item) {
+                if (item.uid) {
+                    result[base + '#' + item.uid] = ownedSnapshotFor(base, item.uid);
+                }
+            });
+        });
+        return result;
     }
 
     /** 恢复手动补充与识图记录：手动补充合并取较大值，覆盖直接用备份值 */
@@ -5368,8 +7050,12 @@
         if (!owned || typeof owned !== 'object') {
             return;
         }
-        ['genshin', 'starrail'].forEach(function (game) {
-            var incoming = owned[game];
+        Object.keys(owned).forEach(function (gameKey) {
+            var profile = profileOfKey(gameKey);
+            if (!GAMES[profile.base]) {
+                return;
+            }
+            var incoming = owned[gameKey];
             if (!incoming || typeof incoming !== 'object') {
                 return;
             }
@@ -5378,7 +7064,7 @@
                 characters5: {},
                 weapons5: {}
             };
-            var exists = mode !== 'replace' ? loadOwnedDataFor(game) : null;
+            var exists = mode !== 'replace' ? loadOwnedDataByProfile(profile.base, profile.uid) : null;
             ['characters4', 'characters5', 'weapons5'].forEach(function (key) {
                 var source = incoming[key] || {};
                 var base = exists ? (exists[key] || {}) : {};
@@ -5397,13 +7083,13 @@
                     });
                 }
             });
-            localStorage.setItem(ownedStorageKeyFor(game), JSON.stringify(data));
+            localStorage.setItem(profileStorageKey('owned', profile.base, profile.uid), JSON.stringify(data));
 
             var ocrIncoming = incoming.ocr && typeof incoming.ocr === 'object' ? incoming.ocr : null;
             if (!ocrIncoming) {
                 return;
             }
-            var ocrBase = mode !== 'replace' ? loadOcrOwnedFor(game) : null;
+            var ocrBase = mode !== 'replace' ? loadOcrOwnedByProfile(profile.base, profile.uid) : null;
             var ocrData = {
                 characters4: {},
                 characters5: {},
@@ -5423,19 +7109,27 @@
                     }
                 });
             });
-            saveOcrOwnedFor(game, ocrData);
+            localStorage.setItem(profileStorageKey('owned_ocr', profile.base, profile.uid),
+                JSON.stringify(ocrData));
         });
     }
 
     /* ---------------- 收藏识图（游戏截图 OCR，仅原神） ---------------- */
 
-    function ocrOwnedKeyFor(game) {
-        var uid = (state.user && (state.user.id || state.user.username)) || 'guest';
-        return 'sg_owned_ocr_' + uid + '_' + game;
+    function legacyOcrKey(base) {
+        return 'sg_owned_ocr_' + storageUser() + '_' + base;
     }
 
-    function loadOcrOwnedFor(game) {
-        var raw = safeParse(localStorage.getItem(ocrOwnedKeyFor(game))) || {};
+    function loadOcrOwnedByProfile(base, uid) {
+        var key = profileStorageKey('owned_ocr', base, uid);
+        var raw = safeParse(localStorage.getItem(key));
+        if (!raw && !uid) {
+            raw = safeParse(localStorage.getItem(legacyOcrKey(base)));
+            if (raw) {
+                localStorage.setItem(key, JSON.stringify(raw));
+            }
+        }
+        raw = raw || {};
         return {
             characters4: raw.characters4 || {},
             characters5: raw.characters5 || {},
@@ -5443,12 +7137,19 @@
         };
     }
 
+    function loadOcrOwnedFor(game) {
+        var profile = activeProfileOf(game);
+        return loadOcrOwnedByProfile(profile.base, profile.uid);
+    }
+
     function loadOcrOwned() {
         return loadOcrOwnedFor(state.game);
     }
 
     function saveOcrOwnedFor(game, data) {
-        localStorage.setItem(ocrOwnedKeyFor(game), JSON.stringify(data));
+        var profile = activeProfileOf(game);
+        localStorage.setItem(profileStorageKey('owned_ocr', profile.base, profile.uid),
+            JSON.stringify(data));
     }
 
     function saveOcrOwned(data) {
@@ -6252,11 +7953,13 @@
             if (forceResourceNewest) {
                 // 覆盖上传：把资源标记为刚修改，另一端才会判定本机这份是最新
                 var stamp = Date.now();
-                Object.keys(data.games || {}).forEach(function (game) {
-                    var resource = data.games[game] && data.games[game].resource;
-                    if (resource) {
-                        resource.editedAt = stamp;
-                    }
+                ['games', 'profiles'].forEach(function (section) {
+                    Object.keys(data[section] || {}).forEach(function (game) {
+                        var resource = data[section][game] && data[section][game].resource;
+                        if (resource) {
+                            resource.editedAt = stamp;
+                        }
+                    });
                 });
             }
             return data;
@@ -6501,6 +8204,29 @@
             + '<span>打开设置页时自动同步（距上次超过 5 分钟才执行）</span></label>'
             + '</section>'
 
+            + sectionHeadHtml('米游社账号', '实时便笺与每日签到')
+            + '<section class="panel">'
+            + '<h3>米游社绑定<span class="pool-tag" id="mihoyo-bound-tag">读取中</span></h3>'
+            + '<p class="panel-desc">绑定米游社 Cookie 后可查看原粹树脂、每日委托、洞天宝钱与参量质变仪，'
+            + '并支持程序运行期间每天自动签到。Cookie 只保存在本机并加密存储，不会上传云端，请勿分享给他人。</p>'
+            + '<div class="profile-fields">'
+            + '<label class="field"><span>游戏 UID</span>'
+            + '<input id="mihoyo-uid" type="text" inputmode="numeric" maxlength="10"'
+            + ' placeholder="国服 UID，如 100000000"/></label>'
+            + '<div class="field"><span>自动签到</span>'
+            + '<div class="mihoyo-auto"><label class="filter-check">'
+            + '<input type="checkbox" id="mihoyo-auto"/>程序运行时每天自动签到</label></div></div>'
+            + '</div>'
+            + '<label class="field"><span>米游社 Cookie</span>'
+            + '<textarea id="mihoyo-cookie" placeholder="留空表示沿用已保存的 Cookie；请粘贴包含 ltuid 与 ltoken 的完整 Cookie"></textarea></label>'
+            + '<div class="panel-actions">'
+            + '<button class="btn btn-primary" id="mihoyo-save" type="button">保存并验证</button>'
+            + '<button class="btn btn-outline" id="mihoyo-checkin" type="button">立即签到</button>'
+            + '<button class="btn btn-outline" id="mihoyo-unbind" type="button">解绑</button>'
+            + '</div>'
+            + '<p class="panel-desc" id="mihoyo-status" style="margin:16px 0 0">正在读取绑定状态…</p>'
+            + '</section>'
+
             + sectionHeadHtml('游戏数据', '按游戏分别导出 / 导入 / 清空')
             + '<div class="panel-grid">'
             + gameDataPanelHtml('genshin')
@@ -6543,7 +8269,153 @@
             + '</section>';
 
         bindSettings();
+        bindMihoyoSettings();
         maybeAutoCloudSync();
+    }
+
+    function bindMihoyoSettings() {
+        var save = $('#mihoyo-save');
+        if (!save) {
+            return;
+        }
+
+        save.addEventListener('click', function () {
+            var uid = ($('#mihoyo-uid').value || '').trim();
+            var cookie = ($('#mihoyo-cookie').value || '').trim();
+            var auto = $('#mihoyo-auto').checked;
+            if (!uid) {
+                toast('请填写游戏 UID', 'error');
+                return;
+            }
+            if (!state.profileUid) {
+                toast('请先在顶部添加或切换 UID 档案', 'error');
+                return;
+            }
+            if (uid !== state.profileUid) {
+                toast('UID 与当前档案不一致', 'error');
+                return;
+            }
+            if (!cookie) {
+                var boundTag = $('#mihoyo-bound-tag');
+                if (!boundTag || boundTag.textContent !== '已绑定') {
+                    toast('首次绑定请粘贴米游社 Cookie', 'error');
+                    return;
+                }
+            }
+            save.disabled = true;
+            api('/api/mihoyo/binding', {
+                method: 'POST',
+                body: { uid: uid, cookie: cookie, autoCheckIn: auto }
+            }).then(function (binding) {
+                $('#mihoyo-cookie').value = '';
+                fillMihoyoBinding(binding);
+                toast('绑定成功，已能读取实时便笺');
+            }).catch(function (err) {
+                toast(err.message || '绑定失败', 'error');
+            }).then(function () {
+                save.disabled = false;
+            });
+        });
+
+        $('#mihoyo-checkin').addEventListener('click', function () {
+            var button = $('#mihoyo-checkin');
+            button.disabled = true;
+            api('/api/mihoyo/check-in', { method: 'POST' })
+                .then(function (data) {
+                    toast((data && data.message) || '签到完成');
+                    loadMihoyoBinding();
+                })
+                .catch(function (err) {
+                    toast(err.message || '签到失败', 'error');
+                })
+                .then(function () {
+                    button.disabled = false;
+                });
+        });
+
+        $('#mihoyo-unbind').addEventListener('click', function () {
+            if (!window.confirm('解绑后会删除本机保存的米游社 Cookie，确定继续？')) {
+                return;
+            }
+            api('/api/mihoyo/binding', { method: 'DELETE' })
+                .then(function () {
+                    toast('已解绑米游社账号');
+                    fillMihoyoBinding({ bound: false });
+                })
+                .catch(function (err) {
+                    toast(err.message || '解绑失败', 'error');
+                });
+        });
+
+        $('#mihoyo-auto').addEventListener('change', function () {
+            var enabled = $('#mihoyo-auto').checked;
+            api('/api/mihoyo/binding/auto?enabled=' + (enabled ? 'true' : 'false'),
+                { method: 'POST' })
+                .then(function (binding) {
+                    fillMihoyoBinding(binding);
+                    toast(enabled ? '已开启自动签到' : '已关闭自动签到');
+                })
+                .catch(function (err) {
+                    toast(err.message || '设置失败', 'error');
+                    loadMihoyoBinding();
+                });
+        });
+
+        loadMihoyoBinding();
+    }
+
+    function loadMihoyoBinding() {
+        var status = $('#mihoyo-status');
+        if (!status) {
+            return;
+        }
+        api('/api/mihoyo/binding').then(function (binding) {
+            fillMihoyoBinding(binding);
+        }).catch(function (err) {
+            status.textContent = '读取绑定状态失败：' + (err.message || '请稍后重试');
+        });
+    }
+
+    function fillMihoyoBinding(binding) {
+        var tag = $('#mihoyo-bound-tag');
+        var uid = $('#mihoyo-uid');
+        var auto = $('#mihoyo-auto');
+        var status = $('#mihoyo-status');
+        if (!tag || !uid || !auto || !status) {
+            return;
+        }
+        var bound = !!(binding && binding.bound);
+        var profileUid = state.profileUid || '';
+        tag.textContent = bound ? '已绑定' : '未绑定';
+        auto.checked = bound && !!binding.autoCheckIn;
+        if (!profileUid) {
+            uid.value = bound ? (binding.uid || '') : '';
+            uid.readOnly = true;
+            auto.checked = false;
+            status.textContent = bound
+                ? '默认档案中的旧绑定：UID ' + binding.uid + '。建议切换到该 UID 档案后使用；保存与自动签到需要具体档案。'
+                : '默认档案不绑定米游社。请先在顶部 UID 下拉框添加或切换到具体 UID 档案。';
+            return;
+        }
+        uid.value = profileUid;
+        uid.readOnly = true;
+        if (!bound) {
+            status.textContent = '当前档案 UID ' + profileUid
+                + ' 尚未绑定。粘贴米游社 Cookie 后点「保存并验证」即可。';
+            return;
+        }
+        var parts = ['UID ' + binding.uid];
+        if (binding.account) {
+            parts.push('账号 ' + binding.account);
+        }
+        parts.push(binding.checkedInToday ? '今日已签到' : '今日未签到');
+        if (binding.lastCheckInMessage) {
+            parts.push(binding.lastCheckInMessage);
+        }
+        if (binding.lastCheckInAt) {
+            parts.push('最近 ' + binding.lastCheckInAt);
+        }
+        status.textContent = parts.join(' · ');
     }
 
     function bindSettings() {
@@ -8017,17 +9889,121 @@
         document.title = g.title;
     }
 
+    function persistProfileUid() {
+        localStorage.setItem(UID_KEY + state.game, state.profileUid || '');
+        charPanelState.list = null;
+        charPanelState.detail = null;
+        charPanelState.avatarId = null;
+    }
+
+    function loadAllProfiles(reloadView) {
+        var tasks = ['genshin', 'starrail'].map(function (game) {
+            return api('/api/profiles', null, game).catch(function () {
+                return null;
+            });
+        });
+        return Promise.all(tasks).then(function (results) {
+            var changed = false;
+            if (results[0]) {
+                state.profilesAll.genshin = results[0];
+                changed = true;
+            }
+            if (results[1]) {
+                state.profilesAll.starrail = results[1];
+                changed = true;
+            }
+            state.profiles = state.profilesAll[state.game] || [];
+            if (changed) {
+                var exists = state.profiles.some(function (item) {
+                    return (item.uid || '') === (state.profileUid || '');
+                });
+                if (!exists) {
+                    state.profileUid = '';
+                    persistProfileUid();
+                }
+            }
+            renderProfileSelect();
+            if (reloadView) {
+                switchView(state.view);
+            }
+        });
+    }
+
+    function renderProfileSelect() {
+        var select = $('#profile-select');
+        if (!select) {
+            return;
+        }
+        var current = state.profileUid || '';
+        var html = '<option value="">默认档案</option>';
+        (state.profiles || []).forEach(function (item) {
+            if (!item.uid) {
+                return;
+            }
+            var label = item.label || ('UID ' + item.uid);
+            html += '<option value="' + esc(item.uid) + '">' + esc(label) + '</option>';
+        });
+        html += '<option value="__add__">＋ 添加 UID 档案</option>';
+        select.innerHTML = html;
+        select.value = current;
+    }
+
+    function onProfileSelectChange() {
+        var select = $('#profile-select');
+        if (!select) {
+            return;
+        }
+        var value = select.value;
+        if (value === '__add__') {
+            select.value = state.profileUid || '';
+            promptAddProfile();
+            return;
+        }
+        if ((value || '') === (state.profileUid || '')) {
+            return;
+        }
+        state.profileUid = value || '';
+        persistProfileUid();
+        toast(value ? '已切换到 UID ' + value : '已切换到默认档案');
+        loadAllProfiles(true);
+    }
+
+    function promptAddProfile() {
+        var uid = window.prompt('请输入 9–10 位游戏 UID');
+        if (uid === null) {
+            return;
+        }
+        uid = String(uid).trim();
+        if (!/^\d{9,10}$/.test(uid)) {
+            toast('UID 应为 9–10 位数字', 'error');
+            return;
+        }
+        api('/api/profiles', { method: 'POST', body: { uid: uid } }, state.game)
+            .then(function () {
+                state.profileUid = uid;
+                persistProfileUid();
+                return loadAllProfiles(true);
+            })
+            .then(function () {
+                toast('已添加并切换到 UID ' + uid);
+            })
+            .catch(function (err) {
+                toast(err.message || '添加档案失败', 'error');
+            });
+    }
+
     function setGame(game) {
         if (!GAMES[game] || state.game === game) {
             return;
         }
         state.game = game;
         localStorage.setItem(GAME_KEY, game);
+        state.profileUid = localStorage.getItem(UID_KEY + game) || '';
         state.pages.wishes = 1;
         state.wishPool = '';
         applyGameUI();
         if (state.token && state.user) {
-            switchView(state.view);
+            loadAllProfiles(true);
         }
     }
 
@@ -8045,6 +10021,11 @@
                 setGame(btn.dataset.game);
             });
         });
+
+        var profileSelect = $('#profile-select');
+        if (profileSelect) {
+            profileSelect.addEventListener('change', onProfileSelectChange);
+        }
 
         $('#logout-btn').addEventListener('click', function () {
             logout(false);

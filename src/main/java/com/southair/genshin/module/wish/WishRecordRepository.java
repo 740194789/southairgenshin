@@ -42,6 +42,10 @@ public interface WishRecordRepository extends JpaRepository<WishRecord, Long> {
                             @Param("end") LocalDateTime end,
                             Pageable pageable);
 
+    /** 当前账号出现过的游戏存储键（含默认档案与多 UID 档案），用于全量备份。 */
+    @Query("select distinct w.game from WishRecord w where w.userId = :userId")
+    List<String> listGameKeys(@Param("userId") Long userId);
+
     /** 当前账号已出现过的 UID 列表，用于抽卡页筛选。 */
     @Query("select distinct w.uid from WishRecord w"
             + " where w.userId = :userId and w.game = :game and w.uid is not null and w.uid <> ''"

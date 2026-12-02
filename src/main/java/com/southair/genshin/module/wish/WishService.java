@@ -119,6 +119,9 @@ public class WishService {
         record.setUserId(userId);
         record.setGame(GameType.normalize(game));
         apply(record, request);
+        if (!StringUtils.hasText(record.getUid())) {
+            record.setUid(GameType.profileUid(record.getGame()));
+        }
         if (record.getWishTime() == null) {
             record.setWishTime(LocalDateTime.now());
         }
@@ -146,6 +149,9 @@ public class WishService {
     public WishRecord update(Long userId, Long id, WishRequest request) {
         WishRecord record = findOwned(userId, id);
         apply(record, request);
+        if (!StringUtils.hasText(record.getUid())) {
+            record.setUid(GameType.profileUid(record.getGame()));
+        }
         if (record.getWishTime() == null) {
             record.setWishTime(LocalDateTime.now());
         }
@@ -483,7 +489,11 @@ public class WishService {
         target.setWishTime(wishTime);
         target.setNote(truncate(trim(source.getNote()), 255));
         target.setCaptureTriggered(Boolean.TRUE.equals(source.getCaptureTriggered()));
-        target.setUid(truncate(trim(source.getUid()), 32));
+        String uid = trim(source.getUid());
+        if (uid.isEmpty()) {
+            uid = GameType.profileUid(game);
+        }
+        target.setUid(truncate(uid, 32));
         target.setClientUid(StringUtils.hasText(source.getClientUid())
                 ? truncate(source.getClientUid().trim(), 64)
                 : newClientUid());

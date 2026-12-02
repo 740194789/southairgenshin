@@ -2,6 +2,7 @@ package com.southair.genshin.module.backup;
 
 import com.southair.genshin.common.BusinessException;
 import com.southair.genshin.common.GameType;
+import com.southair.genshin.module.profile.ProfileService;
 import com.southair.genshin.module.resource.AccountResource;
 import com.southair.genshin.module.resource.AccountResourceRepository;
 import com.southair.genshin.module.wish.WishPitySnapshotRepository;
@@ -43,13 +44,16 @@ public class BackupService {
     private final WishRecordRepository wishRepository;
     private final AccountResourceRepository resourceRepository;
     private final WishPitySnapshotRepository pitySnapshotRepository;
+    private final ProfileService profileService;
 
     public BackupService(WishRecordRepository wishRepository,
                          AccountResourceRepository resourceRepository,
-                         WishPitySnapshotRepository pitySnapshotRepository) {
+                         WishPitySnapshotRepository pitySnapshotRepository,
+                         ProfileService profileService) {
         this.wishRepository = wishRepository;
         this.resourceRepository = resourceRepository;
         this.pitySnapshotRepository = pitySnapshotRepository;
+        this.profileService = profileService;
     }
 
     @Transactional(readOnly = true)
@@ -72,15 +76,28 @@ public class BackupService {
         for (String game : GAMES) {
             backup.getGames().put(game, export(userId, game));
         }
+        // 多 UID 档案单独放在 profiles，旧版本客户端会忽略该字段
+        for (String key : profileService.allKeys(userId)) {
+            if (!GameType.profileUid(key).isEmpty()) {
+                backup.getProfiles().put(key, export(userId, key));
+            }
+        }
         return backup;
     }
 
     /**
-     * 全量导入：按游戏分别写入，结果合并统计。
+     * 全量导入：默认档案与多 UID 档案分别写入，结果合并统计。
      */
     @Transactional
     public ImportResultVO importAll(Long userId, FullBackupVO backup, String mode) {
-        if (backup == null || backup.getGames() == null || backup.getGames().isEmpty()) {
+        Map<String, BackupVO> all = new java.util.LinkedHashMap<>();
+        if (backup != null && backup.getGames() != null) {
+            all.putAll(backup.getGames());
+        }
+        if (backup != null && backup.getProfiles() != null) {
+            all.putAll(backup.getProfiles());
+        }
+        if (all.isEmpty()) {
             throw new BusinessException("全量备份文件中没有可导入的数据");
         }
         if (backup.getVersion() > FULL_BACKUP_VERSION) {
@@ -89,10 +106,19 @@ public class BackupService {
 
         ImportResultVO total = new ImportResultVO();
         total.setMode("replace".equalsIgnoreCase(mode) ? "replace" : "merge");
-        for (Map.Entry<String, BackupVO> entry : backup.getGames().entrySet()) {
+        for (Map.Entry<String, BackupVO> entry : all.entrySet()) {
             String raw = entry.getKey() == null ? "" : entry.getKey().trim().toLowerCase();
-            if (!GameType.GENSHIN.equals(raw) && !GameType.STAR_RAIL.equals(raw)) {
+            String key = GameType.normalize(raw);
+            String base = GameType.base(key);
+            String uid = GameType.profileUid(key);
+            boolean known = key.equalsIgnoreCase(raw)
+                    && (raw.equals(base) || raw.equals(base + GameType.PROFILE_SEPARATOR + uid));
+            if (!known) {
                 throw new BusinessException("备份文件中包含未知游戏：" + entry.getKey());
+            }
+            // 空档案也保留档案记录，方便换设备后继续使用
+            if (!uid.isEmpty()) {
+                profileService.ensure(userId, base, uid);
             }
             BackupVO gameBackup = entry.getValue();
             if (gameBackup == null) {
@@ -103,7 +129,7 @@ public class BackupService {
                     && (gameBackup.getWishes() == null || gameBackup.getWishes().isEmpty())) {
                 continue;
             }
-            ImportResultVO result = importData(userId, raw, gameBackup, mode);
+            ImportResultVO result = importData(userId, key, gameBackup, mode);
             total.setWishes(total.getWishes() + result.getWishes());
             total.setSkipped(total.getSkipped() + result.getSkipped());
             total.setResourceUpdated(total.isResourceUpdated() || result.isResourceUpdated());
@@ -255,7 +281,11 @@ public class BackupService {
         target.setWishTime(wishTime);
         target.setNote(truncate(trim(source.getNote()), 255));
         target.setCaptureTriggered(Boolean.TRUE.equals(source.getCaptureTriggered()));
-        target.setUid(truncate(trim(source.getUid()), 32));
+        String uid = trim(source.getUid());
+        if (uid.isEmpty()) {
+            uid = GameType.profileUid(game);
+        }
+        target.setUid(truncate(uid, 32));
         String pointer = pointerOf(source.getClientUid());
         target.setClientUid(pointer != null ? pointer : UUID.randomUUID().toString());
         target.setEditedAt(source.getEditedAt() != null

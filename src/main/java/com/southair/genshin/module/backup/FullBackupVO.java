@@ -35,6 +35,12 @@ public class FullBackupVO implements Serializable {
 
     private Map<String, BackupVO> games = new LinkedHashMap<>();
 
+    /**
+     * 多 UID 档案数据，键为 <code>genshin#100000000</code>。
+     * 旧版本会忽略这个字段，默认档案仍放在 games 里，保持兼容。
+     */
+    private Map<String, BackupVO> profiles = new LinkedHashMap<>();
+
     /** SHA-256 校验值（对除 checksum 外的内容做规范化 JSON 后计算）；旧备份为空 */
     private String checksum;
 
@@ -87,5 +93,13 @@ public class FullBackupVO implements Serializable {
 
     public void setGames(Map<String, BackupVO> games) {
         this.games = games;
+    }
+
+    public Map<String, BackupVO> getProfiles() {
+        return profiles;
+    }
+
+    public void setProfiles(Map<String, BackupVO> profiles) {
+        this.profiles = profiles;
     }
 }

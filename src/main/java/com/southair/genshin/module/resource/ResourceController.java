@@ -73,7 +73,7 @@ public class ResourceController {
             mediaType = TEXT_CSV;
         }
 
-        String filename = "southair-" + GameType.normalize(game) + "-resources-"
+        String filename = "southair-" + GameType.base(game) + "-resources-"
                 + LocalDateTime.now().format(FILE_TIME) + "." + extension;
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + filename + "\"")

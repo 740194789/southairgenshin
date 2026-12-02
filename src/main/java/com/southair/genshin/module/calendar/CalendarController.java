@@ -56,7 +56,7 @@ public class CalendarController {
     @GetMapping
     public R<JsonNode> calendar(@RequestParam(defaultValue = "genshin") String game) {
         JsonNode root = load();
-        JsonNode node = root.path(GameType.normalize(game));
+        JsonNode node = root.path(GameType.base(game));
         if (node.isMissingNode() || node.isNull()) {
             return R.ok(objectMapper.createObjectNode());
         }

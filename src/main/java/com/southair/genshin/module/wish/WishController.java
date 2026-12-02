@@ -145,7 +145,7 @@ public class WishController {
             extension = "csv";
         }
 
-        String gameLabel = GameType.normalize(game);
+        String gameLabel = GameType.base(game);
         String filename = "southair-" + gameLabel + "-wishes-"
                 + LocalDateTime.now().format(FILE_TIME) + "." + extension;
         return ResponseEntity.ok()
@@ -242,10 +242,11 @@ public class WishController {
     public ResponseEntity<byte[]> exportUigf(@RequestParam(defaultValue = "genshin") String game,
                                              @RequestParam(required = false) String uid) {
         String gameKey = GameType.normalize(game);
+        String formatGame = GameType.base(gameKey);
         List<WishRecord> records = wishService.exportAll(UserContext.require(), gameKey, uid);
-        String content = uigfService.export(records, gameKey, uid);
-        String suffix = GameType.isStarRail(gameKey) ? "srgf" : "uigf";
-        String filename = "southair-" + gameKey + "-" + suffix + "-"
+        String content = uigfService.export(records, formatGame, uid);
+        String suffix = GameType.isStarRail(formatGame) ? "srgf" : "uigf";
+        String filename = "southair-" + formatGame + "-" + suffix + "-"
                 + LocalDateTime.now().format(FILE_TIME) + ".json";
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + filename + "\"")

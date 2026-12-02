@@ -62,6 +62,20 @@ app:
     # 使用 jsDelivr 镜像，raw.githubusercontent.com 在部分网络下不可达
     starrail-url: https://fastly.jsdelivr.net/gh/Mar-7th/StarRailRes@master/index_min/cn/characters.json
 
+  # 米游社实时便笺与每日签到（仅国服）
+  mihoyo:
+    record-base: https://api-takumi-record.mihoyo.com
+    sign-base: https://api-takumi.mihoyo.com
+    salt: xV8v4Qu54lUKrEYFZkJhB8cuOh9Asafs
+    app-version: 2.11.0
+    client-type: 5
+    # 签到活动 ID 可能随版本变化，可用环境变量覆盖
+    genshin-act-id: ${SA_MIHOYO_GENSHIN_ACT_ID:e202311201442471}
+    starrail-act-id: ${SA_MIHOYO_STARRAIL_ACT_ID:e202304121516551}
+    # 自动签到检查间隔：默认启动 1 分钟后检查，之后每 2 小时一次
+    auto-check-initial-delay-ms: 60000
+    auto-check-interval-ms: 7200000
+
   # 图像识别：本地 Tesseract 与浏览器 OCR 两种引擎
   ocr:
     # 本地 Tesseract：需安装 tesseract 与 chi_sim 语言包

@@ -49,7 +49,7 @@ public class BackupController {
             throw new BusinessException(500, "导出失败：" + e.getOriginalMessage());
         }
 
-        String filename = "southair-" + GameType.normalize(game) + "-backup-"
+        String filename = "southair-" + GameType.base(game) + "-backup-"
                 + LocalDateTime.now().format(FILE_TIME) + ".json";
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + filename + "\"")

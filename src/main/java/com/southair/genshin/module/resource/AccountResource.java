@@ -33,8 +33,8 @@ public class AccountResource extends BaseEntity {
     @Column(name = "user_id", nullable = false)
     private Long userId;
 
-    /** 游戏：genshin（原神）/ starrail（崩坏：星穹铁道） */
-    @Column(name = "game", length = 20)
+    /** 游戏：genshin / starrail，多 UID 时为 genshin#100000000 */
+    @Column(name = "game", length = 32)
     private String game;
 
     /** 原石 / 星琼 */

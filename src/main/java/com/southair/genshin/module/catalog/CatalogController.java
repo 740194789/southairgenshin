@@ -60,7 +60,7 @@ public class CatalogController {
 
     @GetMapping
     public R<Map<String, String>> avatars(@RequestParam(defaultValue = "genshin") String game) {
-        String gameKey = GameType.normalize(game);
+        String gameKey = GameType.base(game);
         long now = System.currentTimeMillis();
         CacheEntry cached = cache.get(gameKey);
         if (cached != null && now - cached.at < CACHE_TTL) {
@@ -82,7 +82,7 @@ public class CatalogController {
     /** 武器图标：原神为 Yatta 武器（只取五星），星铁为 StarRailRes 光锥（只取五星） */
     @GetMapping("/weapons")
     public R<Map<String, String>> weapons(@RequestParam(defaultValue = "genshin") String game) {
-        String gameKey = GameType.normalize(game);
+        String gameKey = GameType.base(game);
         String key = gameKey + "-weapon";
         long now = System.currentTimeMillis();
         CacheEntry cached = cache.get(key);
@@ -105,7 +105,7 @@ public class CatalogController {
     /** 星级：名称 → 4/5，用于新角色（如瓦列里）自动归到四星 / 五星 */
     @GetMapping("/ranks")
     public R<Map<String, Integer>> ranks(@RequestParam(defaultValue = "genshin") String game) {
-        String gameKey = GameType.normalize(game);
+        String gameKey = GameType.base(game);
         long now = System.currentTimeMillis();
         RankCacheEntry cached = rankCache.get(gameKey);
         if (cached != null && now - cached.at < CACHE_TTL) {

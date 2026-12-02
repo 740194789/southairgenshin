@@ -2,6 +2,7 @@ package com.southair.genshin.module.ocr;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.southair.genshin.common.GameType;
 import com.southair.genshin.module.ocr.dto.OcrWishCandidate;
 import com.southair.genshin.module.ocr.dto.OcrWishResult;
 import org.springframework.stereotype.Component;
@@ -432,7 +433,7 @@ public class OcrTextParser {
             return defaultPool(game);
         }
         String cleaned = pool.replaceAll("[\\s:：]", "");
-        List<String> valid = "starrail".equalsIgnoreCase(game)
+        List<String> valid = GameType.isStarRail(game)
                 ? Arrays.asList("角色活动", "光锥活动", "联动", "常驻")
                 : Arrays.asList("角色活动", "武器活动", "集录祈愿", "常驻");
         for (String item : valid) {
