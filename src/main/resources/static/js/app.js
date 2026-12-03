@@ -3985,6 +3985,9 @@
             + '<div class="record-info">'
             + '<div class="record-title">'
             + '<span class="name' + (rarity === 3 ? ' muted' : '') + '">' + esc(name) + '</span>'
+            // 限时池里没歪到 UP 的角色，名字旁补一个红色的「歪」
+            + (fiveStar && item.itemType === '角色' && item.isUp === false
+                && item.pool !== '常驻' ? '<span class="lost-badge">歪</span>' : '')
             + '<span class="stars">' + starText(rarity) + '</span>'
             + '<span class="pool-tag' + (item.isUp ? ' up' : '') + '">'
             + esc(poolLabel(item.pool) || '未知卡池') + '</span>'
@@ -4058,10 +4061,10 @@
     /* ---------------- 抽卡页：记录 / 概览 / 保底分析 / 期望 ---------------- */
 
     var WISH_TABS = [
-        { key: 'records', label: '抽卡记录' },
         { key: 'overview', label: '概览' },
         { key: 'pity', label: '保底分析' },
-        { key: 'expect', label: '期望' }
+        { key: 'expect', label: '期望' },
+        { key: 'records', label: '抽卡记录' }
     ];
 
     function wishTabsHtml(active) {

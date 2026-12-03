@@ -2408,6 +2408,19 @@ body.game-starrail {
     font-weight: 400;
 }
 
+/* 歪掉的角色：名字旁的红色「歪」标记 */
+.record-title .lost-badge {
+    padding: 0 6px;
+    border-radius: 6px;
+    border: 1px solid rgba(255, 122, 122, 0.55);
+    background: rgba(214, 62, 62, 0.18);
+    color: #ff7a7a;
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 17px;
+    letter-spacing: 1px;
+}
+
 .record-sub {
     display: flex;
     flex-wrap: wrap;
