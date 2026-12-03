@@ -109,6 +109,15 @@ public class BackupController {
     }
 
     /**
+     * 档案之间同步数据：默认档案的数据可以直接迁到某个 UID 档案，反向也支持。
+     */
+    @PostMapping("/profile-sync")
+    public R<ImportResultVO> syncProfile(@RequestBody ProfileSyncRequest request) {
+        return R.ok(backupService.syncProfile(UserContext.require(),
+                request.getSource(), request.getTarget(), request.getMode()));
+    }
+
+    /**
      * @param mode merge（默认，保留现有数据并跳过重复） / replace（清空后全量导入）
      */
     @PostMapping("/import")

@@ -111,6 +111,44 @@ public class BackupService {
     }
 
     /**
+     * 档案之间同步数据：把来源档案（默认档案或某个 UID）的抽卡记录与资源
+     * 合并 / 覆盖到目标档案，默认档案里的旧数据因此可以迁到指定 UID。
+     */
+    @Transactional
+    public ImportResultVO syncProfile(Long userId, String source, String target, String mode) {
+        String sourceKey = requireProfileKey(source);
+        String targetKey = requireProfileKey(target);
+        if (sourceKey.equals(targetKey)) {
+            throw new BusinessException("来源档案和目标档案不能相同");
+        }
+        if (!GameType.base(sourceKey).equals(GameType.base(targetKey))) {
+            throw new BusinessException("只能在同一个游戏的档案之间同步数据");
+        }
+        BackupVO data = export(userId, sourceKey);
+        if (data.getResource() == null
+                && (data.getWishes() == null || data.getWishes().isEmpty())) {
+            throw new BusinessException("来源档案没有可同步的数据");
+        }
+        String uid = GameType.profileUid(targetKey);
+        if (!uid.isEmpty()) {
+            profileService.ensure(userId, GameType.base(targetKey), uid);
+        }
+        return importData(userId, targetKey, data, mode);
+    }
+
+    /** 档案键校验：只接受 genshin / starrail 或它们加 #UID 的形式 */
+    private String requireProfileKey(String raw) {
+        String text = raw == null ? "" : raw.trim().toLowerCase();
+        String key = GameType.normalize(text);
+        boolean known = key.equals(text) && (text.equals(GameType.base(text))
+                || text.equals(GameType.key(text, GameType.profileUid(text))));
+        if (!known) {
+            throw new BusinessException("档案标识不正确：" + raw);
+        }
+        return key;
+    }
+
+    /**
      * 全量导入：默认档案与多 UID 档案分别写入，结果合并统计。
      */
     @Transactional

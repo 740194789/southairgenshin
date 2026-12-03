@@ -799,9 +799,6 @@
 
     /** 统计页内部分组：只显示当前分组，避免所有模块堆在一页。 */
     var STATS_TABS = [
-        { key: 'overview', label: '概览' },
-        { key: 'pity', label: '保底分析' },
-        { key: 'expect', label: '期望' },
         { key: 'resource', label: '资源' },
         { key: 'character', label: '角色面板' }
     ];
@@ -1058,8 +1055,8 @@
     }
 
     /** 统计视图的委托事件：定轨目标选择后写入本机 */
-    function bindStatsDelegates() {
-        var host = $('#view-stats');
+    function bindStatsDelegates(hostId) {
+        var host = $('#' + (hostId || 'view-stats'));
         if (!host || host.getAttribute('data-fate-bound') === '1') {
             return;
         }
@@ -3073,73 +3070,23 @@
         var g = gameConfig();
         el.innerHTML = '<div class="loading">加载中…</div>';
 
-        return Promise.all([
-            api('/api/stats/overview'),
-            api('/api/calendar').catch(function () {
-                return null;
-            })
-        ]).then(function (responses) {
-            var data = responses[0];
-            var calendar = state.game === 'genshin'
-                ? (loadLiveCalendar('genshin') || responses[1])
-                : null;
-            cache.calendar = calendar;
-            var resource = data.resource;
+        return api('/api/stats/overview').then(function (data) {
+            var resource = data.resource || {};
             var name = (state.user && (state.user.nickname || state.user.username)) || '旅行者';
             cache.stats = data;
-            cache.statsTab = cache.statsTab || 'overview';
-            cache.statsPools = cache.statsPools || {};
-            var poolOptions = statsPoolOptions(data);
-            var activePool = cache.statsPools[state.game] || PULL_POOL_ALL;
-            var poolExists = poolOptions.some(function (option) {
-                return option.key === activePool;
-            });
-            if (!poolExists) {
-                activePool = PULL_POOL_ALL;
-            }
-            cache.statsPools[state.game] = activePool;
-            cache.statsPool = activePool;
-            var tab = cache.statsTab === 'analysis' ? 'pity' : cache.statsTab;
-            cache.statsTab = tab;
-
-            var pityHtml = statsPityContentHtml(data, activePool);
+            // 抽卡相关的分组已并入「抽卡」页，这里只保留资源与角色面板
+            cache.statsTab = cache.statsTab === 'character' ? 'character' : 'resource';
+            var tab = cache.statsTab;
 
             el.innerHTML =
                 '<div class="page-head">'
-                + '<div><p class="eyebrow">Statistics</p><h2>数据分析</h2>'
-                + '<p class="sub">' + esc(name) + ' · 合计可抽 <strong>' + fmt(resource.totalPulls)
-                + '</strong> 抽 · 总资产 ' + fmt(resource.totalPrimogems) + ' ' + esc(g.currency) + '</p></div>'
-                + '<div class="head-actions"><span class="head-badge">五星出货率 <strong>'
-                + esc(data.fiveStarRate) + '%</strong></span></div>'
+                + '<div><p class="eyebrow">Statistics</p><h2>资源与角色</h2>'
+                + '<p class="sub">' + esc(name) + ' · 合计可抽 <strong>' + fmt(resource.totalPulls || 0)
+                + '</strong> 抽 · 总资产 ' + fmt(resource.totalPrimogems || 0) + ' ' + esc(g.currency)
+                + ' · 抽卡分析见「抽卡」页</p></div>'
                 + '</div>'
 
                 + statsTabsHtml(tab)
-
-                + statsSection('overview', tab)
-                + '<div class="stat-grid">'
-                + statCard('出货记录', data.wishCount, '四星 ' + data.fourStarWishes + ' 次')
-                + statCard('五星出货', data.fiveStarWishes, '出货率 ' + data.fiveStarRate + '%', 'gold')
-                + statCard('四星出货', data.fourStarWishes, '占总记录 '
-                    + (data.wishCount ? Math.round(data.fourStarWishes * 100 / data.wishCount) : 0) + '%', 'purple')
-                + statCard('五星平均抽数', data.avgFiveStarPity, '按记录中的保底进度')
-                + '</div>'
-                + '<section class="panel"><h3>最近出货<span class="pool-tag">最近 '
-                + (data.recentWishes || []).length + ' 条</span></h3>'
-                + miniWishes(data.recentWishes) + '</section>'
-                + '</div>'
-
-                + statsSection('pity', tab)
-                + statsPoolFilterHtml(data, activePool)
-                + '<div class="stats-duo" id="stats-pity-content"' + (pityHtml ? '' : ' hidden') + '>'
-                + pityHtml + '</div>'
-                + luckPanelHtml(data)
-                + pullPanelHtml()
-                + '</div>'
-
-                + statsSection('expect', tab)
-                + calendarPanelHtml(calendar, resource.primogemsPerPull || 160)
-                + expectationPanelHtml(data)
-                + '</div>'
 
                 + statsSection('resource', tab)
                 + resourcePanelHtml()
@@ -3152,12 +3099,6 @@
 
             bindStatsTabs();
             bindResourcePanel();
-            bindStatsPoolFilter(data);
-            bindPullChart();
-            bindExpectation(data);
-            bindCalendar(data);
-            bindStatsDelegates();
-            applyStatsScope(activePool);
             if (tab === 'character') {
                 loadCharacterPanel();
             }
@@ -4111,17 +4052,43 @@
             + '</div>';
     }
 
-    function loadWishes() {
-        var el = $('#view-wishes');
-        var pools = gameConfig().pools;
-        var poolOptions = [''].concat(pools).map(function (pool) {
-            return '<option value="' + pool + '"' + (state.wishPool === pool ? ' selected' : '') + '>'
-                + (pool ? poolLabel(pool) : '全部卡池') + '</option>';
-        }).join('');
+    /* ---------------- 抽卡页：记录 / 概览 / 保底分析 / 期望 ---------------- */
 
-        el.innerHTML =
-            '<div class="page-head">'
-            + '<div><p class="eyebrow">Wish Records</p><h2>抽卡记录</h2><p class="sub">五星出货记录 · 记录抽到五星用了多少抽 · 支持链接导入</p></div>'
+    var WISH_TABS = [
+        { key: 'records', label: '抽卡记录' },
+        { key: 'overview', label: '概览' },
+        { key: 'pity', label: '保底分析' },
+        { key: 'expect', label: '期望' }
+    ];
+
+    function wishTabsHtml(active) {
+        return '<div class="stats-tabs" id="wish-tabs" role="tablist">'
+            + WISH_TABS.map(function (tab) {
+                var on = tab.key === active;
+                return '<button class="stats-tab' + (on ? ' active' : '') + '" type="button"'
+                    + ' role="tab" data-wish-tab="' + tab.key + '"'
+                    + ' aria-selected="' + (on ? 'true' : 'false') + '">' + tab.label + '</button>';
+            }).join('') + '</div>';
+    }
+
+    function loadWishes() {
+        var page = $('#view-wishes');
+        if (!page) {
+            return;
+        }
+        var g = gameConfig();
+        var active = cache.wishTab || 'records';
+        var known = WISH_TABS.some(function (tab) {
+            return tab.key === active;
+        });
+        if (!known) {
+            active = 'records';
+        }
+        cache.wishTab = active;
+        page.innerHTML = '<div class="page-head">'
+            + '<div><p class="eyebrow">Wish Records</p><h2>抽卡记录</h2>'
+            + '<p class="sub">' + esc(g.switchLabel) + ' · 记录、概览、保底分析与期望'
+            + '用上方按钮切换</p></div>'
             + '<div class="head-actions">'
             + (isDesktopApp()
                 ? '<button class="btn btn-outline" id="wish-proxy-capture" type="button">代理模式抓链接</button>'
@@ -4129,7 +4096,98 @@
             + '<button class="btn btn-primary" id="wish-enter" type="button">+ 录入记录</button>'
             + '</div>'
             + '</div>'
-            + '<div class="toolbar">'
+            + wishTabsHtml(active)
+            + '<div id="wish-tab-body"></div>';
+
+        bindWishHead();
+        bindWishTabs();
+        renderWishTab(active);
+    }
+
+    /** 页头的两个操作与分组无关：录入记录、代理抓链接 */
+    function bindWishHead() {
+        var enter = $('#wish-enter');
+        if (enter) {
+            enter.addEventListener('click', function () {
+                guard(function () {
+                    return openEntryMenu('录入抽卡记录', '选择录入方式', [
+                        {
+                            key: 'manual',
+                            label: '手动录入五星',
+                            primary: true,
+                            run: function () {
+                                return openEditor('wishes', null);
+                            }
+                        },
+                        { key: 'ai', label: 'AI 自然语言录入', run: openAiInput },
+                        {
+                            key: 'ocr',
+                            label: '截图识别',
+                            run: function () {
+                                return openOcrDialog();
+                            }
+                        },
+                        { key: 'link', label: '链接导入（自动读取）', run: importFromLink }
+                    ]);
+                });
+            });
+        }
+        var proxyCapture = $('#wish-proxy-capture');
+        if (proxyCapture) {
+            gachaProxyPageButton = proxyCapture;
+            proxyCapture.addEventListener('click', function () {
+                guard(function () {
+                    return startGachaProxyCapture();
+                });
+            });
+        }
+    }
+
+    function bindWishTabs() {
+        var bar = $('#wish-tabs');
+        if (!bar) {
+            return;
+        }
+        bar.addEventListener('click', function (event) {
+            var btn = event.target.closest ? event.target.closest('[data-wish-tab]') : null;
+            if (!btn) {
+                return;
+            }
+            var key = btn.getAttribute('data-wish-tab');
+            if (key === cache.wishTab) {
+                return;
+            }
+            cache.wishTab = key;
+            Array.prototype.forEach.call(bar.querySelectorAll('[data-wish-tab]'), function (item) {
+                var on = item.getAttribute('data-wish-tab') === key;
+                item.classList.toggle('active', on);
+                item.setAttribute('aria-selected', on ? 'true' : 'false');
+            });
+            renderWishTab(key);
+        });
+    }
+
+    function renderWishTab(tab) {
+        if (tab === 'overview' || tab === 'pity' || tab === 'expect') {
+            renderWishAnalysisTab(tab);
+            return;
+        }
+        renderWishRecordsTab();
+    }
+
+    function renderWishRecordsTab() {
+        var el = $('#wish-tab-body');
+        if (!el) {
+            return;
+        }
+        var pools = gameConfig().pools;
+        var poolOptions = [''].concat(pools).map(function (pool) {
+            return '<option value="' + pool + '"' + (state.wishPool === pool ? ' selected' : '') + '>'
+                + (pool ? poolLabel(pool) : '全部卡池') + '</option>';
+        }).join('');
+
+        el.innerHTML =
+            '<div class="toolbar">'
             + '<div class="toolbar-filters">'
             + '<select id="wish-pool" class="input">' + poolOptions + '</select>'
             + '<input id="wish-keyword" class="input wish-search" type="search" placeholder="搜索名称"'
@@ -4149,40 +4207,6 @@
             + sectionHeadHtml('记录列表', '支持筛选、搜索与批量编辑')
             + '<div id="wish-list"><div class="loading">加载中…</div></div>'
             + '<div id="wish-pager" class="pager"></div>';
-
-        $('#wish-enter').addEventListener('click', function () {
-            guard(function () {
-                return openEntryMenu('录入抽卡记录', '选择录入方式', [
-                    {
-                        key: 'manual',
-                        label: '手动录入五星',
-                        primary: true,
-                        run: function () {
-                            return openEditor('wishes', null);
-                        }
-                    },
-                    { key: 'ai', label: 'AI 自然语言录入', run: openAiInput },
-                    {
-                        key: 'ocr',
-                        label: '截图识别',
-                        run: function () {
-                            return openOcrDialog();
-                        }
-                    },
-                    { key: 'link', label: '链接导入（自动读取）', run: importFromLink }
-                ]);
-            });
-        });
-
-        var proxyCapture = $('#wish-proxy-capture');
-        if (proxyCapture) {
-            gachaProxyPageButton = proxyCapture;
-            proxyCapture.addEventListener('click', function () {
-                guard(function () {
-                    return startGachaProxyCapture();
-                });
-            });
-        }
 
         $('#wish-only-five').addEventListener('change', function (event) {
             state.wishOnlyFive = event.target.checked;
@@ -4335,6 +4359,76 @@
         return refreshWishList();
     }
 
+    /** 抽卡页的分析分组：概览 / 保底分析 / 期望，数据与统计接口一致 */
+    function renderWishAnalysisTab(tab) {
+        var el = $('#wish-tab-body');
+        if (!el) {
+            return;
+        }
+        el.innerHTML = '<div class="loading">加载中…</div>';
+        Promise.all([
+            api('/api/stats/overview'),
+            api('/api/calendar').catch(function () {
+                return null;
+            })
+        ]).then(function (responses) {
+            var data = responses[0];
+            var calendar = state.game === 'genshin'
+                ? (loadLiveCalendar('genshin') || responses[1])
+                : null;
+            cache.calendar = calendar;
+            cache.stats = data;
+            cache.statsPools = cache.statsPools || {};
+            var poolOptions = statsPoolOptions(data);
+            var activePool = cache.statsPools[state.game] || PULL_POOL_ALL;
+            var poolExists = poolOptions.some(function (option) {
+                return option.key === activePool;
+            });
+            if (!poolExists) {
+                activePool = PULL_POOL_ALL;
+            }
+            cache.statsPools[state.game] = activePool;
+            cache.statsPool = activePool;
+
+            if (tab === 'overview') {
+                el.innerHTML = '<div class="stat-grid">'
+                    + statCard('出货记录', data.wishCount, '四星 ' + data.fourStarWishes + ' 次')
+                    + statCard('五星出货', data.fiveStarWishes,
+                        '出货率 ' + data.fiveStarRate + '%', 'gold')
+                    + statCard('四星出货', data.fourStarWishes, '占总记录 '
+                        + (data.wishCount
+                            ? Math.round(data.fourStarWishes * 100 / data.wishCount) : 0) + '%', 'purple')
+                    + statCard('五星平均抽数', data.avgFiveStarPity, '按记录中的保底进度')
+                    + '</div>'
+                    + '<section class="panel"><h3>最近出货<span class="pool-tag">最近 '
+                    + (data.recentWishes || []).length + ' 条</span></h3>'
+                    + miniWishes(data.recentWishes) + '</section>';
+                return;
+            }
+
+            if (tab === 'pity') {
+                var pityHtml = statsPityContentHtml(data, activePool);
+                el.innerHTML = statsPoolFilterHtml(data, activePool)
+                    + '<div class="stats-duo" id="stats-pity-content"'
+                    + (pityHtml ? '' : ' hidden') + '>' + pityHtml + '</div>'
+                    + luckPanelHtml(data)
+                    + pullPanelHtml();
+                bindStatsPoolFilter(data);
+                bindPullChart();
+                applyStatsScope(activePool);
+                bindStatsDelegates('view-wishes');
+                return;
+            }
+
+            el.innerHTML = calendarPanelHtml(calendar, data.resource.primogemsPerPull || 160)
+                + expectationPanelHtml(data);
+            bindCalendar(data);
+            bindExpectation(data);
+        }).catch(function (err) {
+            el.innerHTML = errorHtml(err);
+        });
+    }
+
     function updateBatchDelBtn() {
         var btn = $('#wish-batch-del');
         if (!btn) {
@@ -4366,6 +4460,10 @@
         state.wishSelected.clear();
         updateBatchDelBtn();
         updateSelectAllBtn();
+        // 当前不在「抽卡记录」分组时不用刷新列表，切回来时会重新加载
+        if (!box || !pager) {
+            return Promise.resolve(null);
+        }
         var params = new URLSearchParams();
         params.set('page', state.pages.wishes);
         params.set('size', '10');
@@ -8185,6 +8283,28 @@
             + '</section>'
 
             + '<section class="panel">'
+            + '<h3>档案数据同步<span class="pool-tag">默认档案 ↔ UID 档案</span></h3>'
+            + '<p class="panel-desc">把默认档案里的旧数据合并或覆盖到指定 UID 档案，也可以把某个 UID 的数据写回默认档案。'
+            + '抽卡记录、账号资源，以及本机保存的收藏补充、成就标记与角色面板目标会一起同步。</p>'
+            + '<div class="profile-fields">'
+            + '<label class="field"><span>来源档案</span>'
+            + '<select id="profile-sync-source">' + profileSyncOptionsHtml() + '</select></label>'
+            + '<label class="field"><span>目标档案</span>'
+            + '<select id="profile-sync-target">' + profileSyncOptionsHtml() + '</select></label>'
+            + '<label class="field"><span>同步方式</span>'
+            + '<select id="profile-sync-mode">'
+            + '<option value="merge">合并：保留目标已有记录，重复的跳过</option>'
+            + '<option value="replace">覆盖：先清空目标档案的抽卡记录</option>'
+            + '</select></label>'
+            + '</div>'
+            + '<div class="panel-actions">'
+            + '<button class="btn btn-primary" id="profile-sync-run" type="button">开始同步</button>'
+            + '</div>'
+            + '<p class="panel-desc" id="profile-sync-status" style="margin:16px 0 0">'
+            + '选择来源与目标后点「开始同步」。</p>'
+            + '</section>'
+
+            + '<section class="panel">'
             + '<h3>云同步 · 电脑端 ↔ 小程序<span class="pool-tag">端到端加密</span></h3>'
             + '<p class="panel-desc">抽卡记录与账号资源会先在本机加密再上传，云端只保存密文；'
             + '不会上传登录账号、昵称、设备信息或同步码本身。同步码只显示在本机与小程序里，请自行保管。</p>'
@@ -8283,8 +8403,149 @@
             + '</section>';
 
         bindSettings();
+        bindProfileSync();
         bindMihoyoSettings();
         maybeAutoCloudSync();
+    }
+
+    /** 档案同步下拉：默认档案 + 当前游戏的所有 UID 档案，带上记录条数方便区分 */
+    function profileSyncOptionsHtml() {
+        var items = state.profiles || [];
+        if (!items.length) {
+            return '<option value="' + esc(state.game) + '">默认档案</option>';
+        }
+        return items.map(function (item) {
+            var key = item.key || (item.uid ? state.game + '#' + item.uid : state.game);
+            var label = item.label || (item.uid ? 'UID ' + item.uid : '默认档案');
+            var meta = [];
+            if (item.wishCount) {
+                meta.push(item.wishCount + ' 条记录');
+            }
+            if (item.hasResource) {
+                meta.push('有资源');
+            }
+            return '<option value="' + esc(key) + '">' + esc(label)
+                + (meta.length ? '（' + esc(meta.join(' · ')) + '）' : '') + '</option>';
+        }).join('');
+    }
+
+    function bindProfileSync() {
+        var run = $('#profile-sync-run');
+        var sourceSel = $('#profile-sync-source');
+        var targetSel = $('#profile-sync-target');
+        var modeSel = $('#profile-sync-mode');
+        var status = $('#profile-sync-status');
+        if (!run || !sourceSel || !targetSel || !modeSel || !status) {
+            return;
+        }
+        var currentKey = state.profileUid ? state.game + '#' + state.profileUid : state.game;
+        sourceSel.value = state.game;
+        var others = $$('#profile-sync-target option').filter(function (option) {
+            return option.value !== state.game;
+        });
+        if (!others.length) {
+            targetSel.value = state.game;
+            run.disabled = true;
+            status.textContent = '还没有 UID 档案：先在顶部 UID 下拉框「＋ 添加 UID 档案」，'
+                + '再回来把默认档案的数据同步过去。';
+            return;
+        }
+        targetSel.value = currentKey !== state.game ? currentKey : others[0].value;
+
+        run.addEventListener('click', function () {
+            var source = sourceSel.value;
+            var target = targetSel.value;
+            var mode = modeSel.value;
+            if (source === target) {
+                toast('来源和目标不能是同一个档案', 'error');
+                return;
+            }
+            var sourceLabel = sourceSel.options[sourceSel.selectedIndex].textContent;
+            var targetLabel = targetSel.options[targetSel.selectedIndex].textContent;
+            var hint = mode === 'replace'
+                ? '覆盖会先清空目标档案的抽卡记录，确定继续？'
+                : '将把来源档案的数据合并进目标档案，确定继续？';
+            if (!window.confirm(hint + '\n\n' + sourceLabel + ' → ' + targetLabel)) {
+                return;
+            }
+            run.disabled = true;
+            status.textContent = '正在同步…';
+            api('/api/backup/profile-sync', {
+                method: 'POST',
+                body: { source: source, target: target, mode: mode }
+            }).then(function (result) {
+                copyLocalProfileData(source, target, mode);
+                var parts = [];
+                if (result && result.wishes) {
+                    parts.push('新增抽卡 ' + result.wishes + ' 条');
+                }
+                if (result && result.skipped) {
+                    parts.push('跳过重复 ' + result.skipped + ' 条');
+                }
+                if (result && result.resourceUpdated) {
+                    parts.push('资源已写入');
+                }
+                status.textContent = '同步完成：' + (parts.length ? parts.join('，') : '没有需要新增的数据');
+                toast('档案数据同步完成');
+                return loadAllProfiles(false);
+            }).catch(function (err) {
+                status.textContent = '同步失败：' + (err.message || '请稍后重试');
+                toast(err.message || '档案同步失败', 'error');
+            }).then(function () {
+                run.disabled = false;
+            });
+        });
+    }
+
+    /** 档案同步时一并搬运只存在本机的数据：收藏补充、识图记录、成就标记与角色面板目标 */
+    function copyLocalProfileData(sourceKey, targetKey, mode) {
+        if (!sourceKey || !targetKey || sourceKey === targetKey) {
+            return;
+        }
+        var sourceProfile = profileOfKey(sourceKey);
+        var snapshot = {};
+        snapshot[targetKey] = ownedSnapshotFor(sourceProfile.base, sourceProfile.uid);
+        restoreOwnedSnapshot(snapshot, mode);
+
+        var user = storageUser();
+        var sourceAchKey = 'sg_ach_manual_' + user + '_' + sourceKey;
+        var sourceAch = safeParse(localStorage.getItem(sourceAchKey)) || {};
+        var targetAchKey = 'sg_ach_manual_' + user + '_' + targetKey;
+        var targetAch = mode === 'replace'
+            ? {}
+            : (safeParse(localStorage.getItem(targetAchKey)) || {});
+        Object.keys(sourceAch).forEach(function (id) {
+            if (mode === 'replace' || targetAch[id] === undefined) {
+                targetAch[id] = sourceAch[id];
+            }
+        });
+        if (Object.keys(targetAch).length) {
+            localStorage.setItem(targetAchKey, JSON.stringify(targetAch));
+        }
+
+        var prefix = 'sg_panel_target_' + user + '_' + sourceKey + '_';
+        var targetPrefix = 'sg_panel_target_' + user + '_' + targetKey + '_';
+        var panelKeys = [];
+        for (var i = 0; i < localStorage.length; i++) {
+            var key = localStorage.key(i);
+            if (key && key.indexOf(prefix) === 0) {
+                panelKeys.push(key);
+            }
+        }
+        panelKeys.forEach(function (key) {
+            var avatarId = key.substring(prefix.length);
+            var targetKeyName = targetPrefix + avatarId;
+            if (mode !== 'replace' && localStorage.getItem(targetKeyName)) {
+                return;
+            }
+            localStorage.setItem(targetKeyName, localStorage.getItem(key));
+        });
+
+        if (targetKey === profileGame()) {
+            charPanelState.list = null;
+            charPanelState.detail = null;
+            charPanelState.avatarId = null;
+        }
     }
 
     /* 桌面端「在小助手中登录」按钮：登录结果回到设置页时恢复按钮状态 */
@@ -10049,10 +10310,37 @@
             })
             .then(function () {
                 toast('已添加并切换到 UID ' + uid);
+                return offerDefaultProfileSync(uid);
             })
             .catch(function (err) {
                 toast(err.message || '添加档案失败', 'error');
             });
+    }
+
+    /** 新建 UID 档案后询问是否把默认档案的数据带过来 */
+    function offerDefaultProfileSync(uid) {
+        var defaults = (state.profiles || []).filter(function (item) {
+            return !item.uid;
+        })[0];
+        if (!defaults || (!defaults.wishCount && !defaults.hasResource)) {
+            return Promise.resolve(null);
+        }
+        var targetKey = state.game + '#' + uid;
+        if (!window.confirm('要把默认档案的 ' + (defaults.wishCount || 0)
+            + ' 条抽卡记录与账号资源同步到这个 UID 吗？')) {
+            return Promise.resolve(null);
+        }
+        return api('/api/backup/profile-sync', {
+            method: 'POST',
+            body: { source: state.game, target: targetKey, mode: 'merge' }
+        }).then(function (result) {
+            copyLocalProfileData(state.game, targetKey, 'merge');
+            toast('已从默认档案同步 ' + ((result && result.wishes) || 0) + ' 条记录');
+            return loadAllProfiles(true);
+        }).catch(function (err) {
+            toast('同步默认档案失败：' + (err.message || '请稍后重试'), 'error');
+            return null;
+        });
     }
 
     function setGame(game) {
