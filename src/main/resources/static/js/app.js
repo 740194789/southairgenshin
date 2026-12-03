@@ -3238,7 +3238,7 @@
         return map;
     }
 
-    function loadCharacterPanel() {
+    function loadCharacterPanel(force) {
         var box = $('#stats-character');
         if (!box) {
             return;
@@ -3258,12 +3258,12 @@
             }
             return;
         }
-        if (charPanelState.list) {
+        if (charPanelState.list && !force) {
             renderCharacterShell(box);
             return;
         }
         box.innerHTML = '<div class="loading">正在读取角色列表…</div>';
-        api('/api/mihoyo/characters').then(function (data) {
+        api('/api/mihoyo/characters' + (force ? '?force=true' : '')).then(function (data) {
             var list = (data && (data.avatars || data.list)) || [];
             charPanelState.list = list;
             if (!list.length) {
@@ -3274,7 +3274,7 @@
                 charPanelState.avatarId = list[0].id;
             }
             renderCharacterShell(box);
-            loadCharacterDetail(charPanelState.avatarId);
+            loadCharacterDetail(charPanelState.avatarId, force);
         }).catch(function (err) {
             box.innerHTML = '<section class="panel"><p class="panel-desc">'
                 + esc(err.message || '读取角色列表失败')
@@ -3284,7 +3284,7 @@
             if (retry) {
                 retry.addEventListener('click', function () {
                     charPanelState.list = null;
-                    loadCharacterPanel();
+                    loadCharacterPanel(true);
                 });
             }
         });
@@ -3302,8 +3302,11 @@
         box.innerHTML = '<section class="panel char-panel">'
             + '<div class="char-panel-head">'
             + '<h3>角色面板<span class="pool-tag">官方详情</span></h3>'
+            + '<div class="char-panel-tools">'
             + '<label class="field char-picker"><span>选择角色</span>'
             + '<select id="char-panel-select">' + options + '</select></label>'
+            + '<button class="btn btn-outline btn-sm" id="char-refresh" type="button">刷新</button>'
+            + '</div>'
             + '</div>'
             + '<div id="char-panel-detail" class="char-panel-detail">'
             + '<div class="loading">加载角色详情…</div></div>'
@@ -3313,7 +3316,15 @@
             select.addEventListener('change', function () {
                 charPanelState.avatarId = Number(select.value);
                 charPanelState.detail = null;
-                loadCharacterDetail(charPanelState.avatarId);
+                loadCharacterDetail(charPanelState.avatarId, false);
+            });
+        }
+        var refresh = $('#char-refresh');
+        if (refresh) {
+            refresh.addEventListener('click', function () {
+                charPanelState.list = null;
+                charPanelState.detail = null;
+                loadCharacterPanel(true);
             });
         }
         if (charPanelState.detail) {
@@ -3321,13 +3332,14 @@
         }
     }
 
-    function loadCharacterDetail(avatarId) {
+    function loadCharacterDetail(avatarId, force) {
         var box = $('#char-panel-detail');
         if (!box) {
             return;
         }
         box.innerHTML = '<div class="loading">加载角色详情…</div>';
-        api('/api/mihoyo/character-detail?avatarId=' + avatarId).then(function (data) {
+        api('/api/mihoyo/character-detail?avatarId=' + avatarId
+            + (force ? '&force=true' : '')).then(function (data) {
             var list = data && (data.list || data.avatars);
             var detail = Array.isArray(list) ? list[0] : (data || {});
             charPanelState.detail = detail;
@@ -3843,7 +3855,8 @@
             return;
         }
         button.disabled = true;
-        api('/api/mihoyo/achievements').then(function (data) {
+        // 手动同步必须绕过服务端 5 分钟缓存
+        api('/api/mihoyo/achievements?force=true').then(function (data) {
             achState.status = extractAchievementStatus(data);
             achState.synced = !!data;
             renderAchievements(el);
@@ -6347,6 +6360,11 @@
                 if (liveCaptureSession && liveCaptureSession.onError) {
                     liveCaptureSession.onError(message.message || '抓取原神窗口失败');
                 }
+                return;
+            }
+            if (message.action === 'mihoyoCookie') {
+                applyMihoyoLoginResult(message);
+                return;
             }
         });
     }
@@ -7937,7 +7955,9 @@
 
     /** 导出当前账号的全量数据，并附加仅存在本机的收藏补充 */
     function fetchFullBackup(forceResourceNewest) {
-        return fetch(withGame('/api/backup/export-all'), {
+        // 覆盖上传时由后端先标记 editedAt 再算校验值，避免校验值与内容不一致
+        var path = '/api/backup/export-all' + (forceResourceNewest ? '?markNewest=true' : '');
+        return fetch(withGame(path), {
             headers: state.token ? { Authorization: 'Bearer ' + state.token } : {}
         }).then(function (res) {
             if (res.status === 401) {
@@ -7950,18 +7970,6 @@
             return res.json();
         }).then(function (data) {
             data.owned = ownedSnapshot();
-            if (forceResourceNewest) {
-                // 覆盖上传：把资源标记为刚修改，另一端才会判定本机这份是最新
-                var stamp = Date.now();
-                ['games', 'profiles'].forEach(function (section) {
-                    Object.keys(data[section] || {}).forEach(function (game) {
-                        var resource = data[section][game] && data[section][game].resource;
-                        if (resource) {
-                            resource.editedAt = stamp;
-                        }
-                    });
-                });
-            }
             return data;
         });
     }
@@ -8014,7 +8022,7 @@
         }).then(function (remote) {
             var pulled = Promise.resolve(null);
             if (remote && remote.payload) {
-                pulled = api('/api/backup/import-all?mode=merge', {
+                pulled = api('/api/backup/import-all?mode=merge&skipChecksum=true', {
                     method: 'POST',
                     body: remote.payload
                 }).then(function (result) {
@@ -8208,7 +8216,10 @@
             + '<section class="panel">'
             + '<h3>米游社绑定<span class="pool-tag" id="mihoyo-bound-tag">读取中</span></h3>'
             + '<p class="panel-desc">绑定米游社 Cookie 后可查看原粹树脂、每日委托、洞天宝钱与参量质变仪，'
-            + '并支持程序运行期间每天自动签到。Cookie 只保存在本机并加密存储，不会上传云端，请勿分享给他人。</p>'
+            + '并支持程序运行期间每天自动签到。Cookie 只保存在本机并加密存储，不会上传云端，请勿分享给他人。'
+            + (isDesktopApp()
+                ? '桌面端点「在小助手中登录」会打开米游社登录窗口，登录完成后自动填入 Cookie 并验证。'
+                : '网页版请手动粘贴 Cookie。') + '</p>'
             + '<div class="profile-fields">'
             + '<label class="field"><span>游戏 UID</span>'
             + '<input id="mihoyo-uid" type="text" inputmode="numeric" maxlength="10"'
@@ -8220,6 +8231,9 @@
             + '<label class="field"><span>米游社 Cookie</span>'
             + '<textarea id="mihoyo-cookie" placeholder="留空表示沿用已保存的 Cookie；请粘贴包含 ltuid 与 ltoken 的完整 Cookie"></textarea></label>'
             + '<div class="panel-actions">'
+            + (isDesktopApp()
+                ? '<button class="btn btn-outline" id="mihoyo-login" type="button">在小助手中登录</button>'
+                : '')
             + '<button class="btn btn-primary" id="mihoyo-save" type="button">保存并验证</button>'
             + '<button class="btn btn-outline" id="mihoyo-checkin" type="button">立即签到</button>'
             + '<button class="btn btn-outline" id="mihoyo-unbind" type="button">解绑</button>'
@@ -8273,10 +8287,28 @@
         maybeAutoCloudSync();
     }
 
+    /* 桌面端「在小助手中登录」按钮：登录结果回到设置页时恢复按钮状态 */
+    var mihoyoLoginButton = null;
+
     function bindMihoyoSettings() {
         var save = $('#mihoyo-save');
         if (!save) {
             return;
+        }
+
+        var loginBtn = $('#mihoyo-login');
+        mihoyoLoginButton = loginBtn || null;
+        if (loginBtn) {
+            loginBtn.addEventListener('click', function () {
+                if (!state.profileUid) {
+                    toast('请先在顶部添加或切换 UID 档案', 'error');
+                    return;
+                }
+                loginBtn.disabled = true;
+                loginBtn.textContent = '等待登录…';
+                window.chrome.webview.postMessage({ action: 'mihoyoLogin' });
+                toast('已打开米游社登录窗口，登录完成后会自动填入 Cookie');
+            });
         }
 
         save.addEventListener('click', function () {
@@ -8362,6 +8394,37 @@
         });
 
         loadMihoyoBinding();
+    }
+
+    /** 内嵌登录窗口回传 Cookie：填入输入框并自动触发「保存并验证」 */
+    function applyMihoyoLoginResult(message) {
+        if (mihoyoLoginButton) {
+            mihoyoLoginButton.disabled = false;
+            mihoyoLoginButton.textContent = '在小助手中登录';
+        }
+        var cookie = message && message.cookie ? String(message.cookie) : '';
+        if (!cookie) {
+            toast((message && message.message) || '没有读取到米游社 Cookie，请重试', 'error');
+            return;
+        }
+        if (state.view !== 'settings') {
+            switchView('settings');
+        }
+        var input = $('#mihoyo-cookie');
+        if (!input) {
+            toast('请在设置页完成米游社绑定', 'error');
+            return;
+        }
+        input.value = cookie;
+        var uidInput = $('#mihoyo-uid');
+        if (uidInput && state.profileUid) {
+            uidInput.value = state.profileUid;
+        }
+        toast('已获取登录 Cookie，正在验证…');
+        var save = $('#mihoyo-save');
+        if (save) {
+            save.click();
+        }
     }
 
     function loadMihoyoBinding() {

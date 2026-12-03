@@ -61,8 +61,8 @@ public class BackupController {
      * 全量导出：一次把两个游戏的资源与抽卡记录打包成一个 JSON，用于换设备或整体备份。
      */
     @GetMapping("/export-all")
-    public ResponseEntity<byte[]> exportAll() {
-        FullBackupVO backup = backupService.exportAll(UserContext.require());
+    public ResponseEntity<byte[]> exportAll(@RequestParam(defaultValue = "false") boolean markNewest) {
+        FullBackupVO backup = backupService.exportAll(UserContext.require(), markNewest);
         for (BackupVO game : backup.getGames().values()) {
             game.setChecksumApp("southair-web");
             game.setChecksum(BackupChecksum.compute(objectMapper, game));
@@ -91,13 +91,17 @@ public class BackupController {
      */
     @PostMapping("/import-all")
     public R<ImportResultVO> importAll(@RequestBody FullBackupVO backup,
-                                       @RequestParam(defaultValue = "merge") String mode) {
-        // 导入前先校验快照完整性；旧备份没有 checksum 时跳过
-        BackupChecksum.verify(objectMapper, backup, backup.getChecksum(), backup.getChecksumApp());
-        if (backup.getGames() != null) {
-            for (BackupVO game : backup.getGames().values()) {
-                if (game != null) {
-                    BackupChecksum.verify(objectMapper, game, game.getChecksum(), game.getChecksumApp());
+                                       @RequestParam(defaultValue = "merge") String mode,
+                                       @RequestParam(defaultValue = "false") boolean skipChecksum) {
+        // 云同步拿到的是本机自己推送的密文数据，内容已经过 MAC 验证，不再重复校验文件完整性
+        if (!skipChecksum) {
+            // 导入前先校验快照完整性；旧备份没有 checksum 时跳过
+            BackupChecksum.verify(objectMapper, backup, backup.getChecksum(), backup.getChecksumApp());
+            if (backup.getGames() != null) {
+                for (BackupVO game : backup.getGames().values()) {
+                    if (game != null) {
+                        BackupChecksum.verify(objectMapper, game, game.getChecksum(), game.getChecksumApp());
+                    }
                 }
             }
         }

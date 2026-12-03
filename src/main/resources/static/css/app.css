@@ -6229,6 +6229,13 @@ body[data-view="settings"] {
     margin: 0;
 }
 
+.char-panel-tools {
+    display: flex;
+    align-items: flex-end;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
 .char-picker {
     min-width: 210px;
 }

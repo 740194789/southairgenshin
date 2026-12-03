@@ -34,6 +34,8 @@ public class MihoyoService {
     private static final Logger log = LoggerFactory.getLogger(MihoyoService.class);
     private static final DateTimeFormatter DATE_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     private static final long NOTE_CACHE_MS = 60000L;
+    /** 角色 / 成就 / 角色详情属于低频变化数据，缓存 5 分钟即可，点「刷新」可强制重新抓取 */
+    private static final long RECORD_CACHE_MS = 5 * 60 * 1000L;
     private static final int MAX_AUTO_ATTEMPTS = 3;
 
     private final MihoyoBindingRepository repository;
@@ -41,6 +43,7 @@ public class MihoyoService {
     private final MihoyoAuthCipher cipher;
     private final ProfileService profileService;
     private final Map<String, CachedNote> noteCache = new ConcurrentHashMap<>();
+    private final Map<String, CachedJson> recordCache = new ConcurrentHashMap<>();
 
     public MihoyoService(MihoyoBindingRepository repository, MihoyoApiClient apiClient,
                          MihoyoAuthCipher cipher, ProfileService profileService) {
@@ -116,6 +119,7 @@ public class MihoyoService {
         binding.setAutoCheckIn(request.isAutoCheckIn());
         repository.save(binding);
         noteCache.remove(cacheKey(userId, type));
+        clearRecordCache(userId, type);
         return toBindingVO(binding, type);
     }
 
@@ -123,6 +127,7 @@ public class MihoyoService {
         String type = GameType.normalize(game);
         repository.findByUserIdAndGame(userId, type).ifPresent(repository::delete);
         noteCache.remove(cacheKey(userId, type));
+        clearRecordCache(userId, type);
     }
 
     public MihoyoBindingVO setAuto(Long userId, String game, boolean enabled) {
@@ -261,15 +266,20 @@ public class MihoyoService {
     /**
      * 同步原神成就完成状态。
      */
-    public com.fasterxml.jackson.databind.JsonNode achievements(Long userId, String game) {
+    public com.fasterxml.jackson.databind.JsonNode achievements(Long userId, String game, boolean force) {
         String type = GameType.normalize(game);
         if (GameType.isStarRail(type)) {
             throw new BusinessException("成就同步目前仅支持原神");
         }
         MihoyoBinding binding = requireBinding(userId, type);
+        String key = cacheKey(userId, type) + "|achievements";
+        CachedJson cached = cachedJson(key, force);
+        if (cached != null) {
+            return cached.data;
+        }
         try {
-            return apiClient.achievements(binding.getUid(), binding.getServer(),
-                    cipher.decrypt(binding.getCookieCipher()));
+            return rememberJson(key, apiClient.achievements(binding.getUid(), binding.getServer(),
+                    cipher.decrypt(binding.getCookieCipher())));
         } catch (MihoyoApiException e) {
             throw friendly(e);
         }
@@ -278,15 +288,20 @@ public class MihoyoService {
     /**
      * 已拥有角色列表。
      */
-    public com.fasterxml.jackson.databind.JsonNode characters(Long userId, String game) {
+    public com.fasterxml.jackson.databind.JsonNode characters(Long userId, String game, boolean force) {
         String type = GameType.normalize(game);
         if (GameType.isStarRail(type)) {
             throw new BusinessException("角色面板目前仅支持原神");
         }
         MihoyoBinding binding = requireBinding(userId, type);
+        String key = cacheKey(userId, type) + "|characters";
+        CachedJson cached = cachedJson(key, force);
+        if (cached != null) {
+            return cached.data;
+        }
         try {
-            return apiClient.characterList(binding.getUid(), binding.getServer(),
-                    cipher.decrypt(binding.getCookieCipher()));
+            return rememberJson(key, apiClient.characterList(binding.getUid(), binding.getServer(),
+                    cipher.decrypt(binding.getCookieCipher())));
         } catch (MihoyoApiException e) {
             throw friendly(e);
         }
@@ -295,17 +310,64 @@ public class MihoyoService {
     /**
      * 角色详情：面板、武器、已装备圣遗物。
      */
-    public com.fasterxml.jackson.databind.JsonNode characterDetail(Long userId, String game, long avatarId) {
+    public com.fasterxml.jackson.databind.JsonNode characterDetail(Long userId, String game,
+                                                                 long avatarId, boolean force) {
         String type = GameType.normalize(game);
         if (GameType.isStarRail(type)) {
             throw new BusinessException("角色面板目前仅支持原神");
         }
         MihoyoBinding binding = requireBinding(userId, type);
+        String key = cacheKey(userId, type) + "|character|" + avatarId;
+        CachedJson cached = cachedJson(key, force);
+        if (cached != null) {
+            return cached.data;
+        }
         try {
-            return apiClient.characterDetail(binding.getUid(), binding.getServer(),
-                    cipher.decrypt(binding.getCookieCipher()), avatarId);
+            return rememberJson(key, apiClient.characterDetail(binding.getUid(), binding.getServer(),
+                    cipher.decrypt(binding.getCookieCipher()), avatarId));
         } catch (MihoyoApiException e) {
             throw friendly(e);
+        }
+    }
+
+    /* ---------------- 抓取缓存 ---------------- */
+
+    /** 命中未过期的缓存直接返回，force 或过期返回 null */
+    private CachedJson cachedJson(String key, boolean force) {
+        if (force) {
+            return null;
+        }
+        CachedJson cached = recordCache.get(key);
+        if (cached == null) {
+            return null;
+        }
+        if (System.currentTimeMillis() - cached.fetchedAt > RECORD_CACHE_MS) {
+            recordCache.remove(key);
+            return null;
+        }
+        return cached;
+    }
+
+    private JsonNode rememberJson(String key, JsonNode data) {
+        if (data != null && !data.isMissingNode()) {
+            recordCache.put(key, new CachedJson(data, System.currentTimeMillis()));
+        }
+        return data;
+    }
+
+    /** 绑定变动后清掉该档案的所有抓取缓存 */
+    private void clearRecordCache(Long userId, String type) {
+        String prefix = cacheKey(userId, type) + "|";
+        recordCache.keySet().removeIf(key -> key.startsWith(prefix));
+    }
+
+    private static final class CachedJson {
+        private final JsonNode data;
+        private final long fetchedAt;
+
+        private CachedJson(JsonNode data, long fetchedAt) {
+            this.data = data;
+            this.fetchedAt = fetchedAt;
         }
     }
 

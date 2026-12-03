@@ -73,20 +73,23 @@ public class MihoyoController {
 
     @GetMapping("/achievements")
     public R<com.fasterxml.jackson.databind.JsonNode> achievements(
-            @RequestParam(defaultValue = "genshin") String game) {
-        return R.ok(mihoyoService.achievements(UserContext.require(), game));
+            @RequestParam(defaultValue = "genshin") String game,
+            @RequestParam(defaultValue = "false") boolean force) {
+        return R.ok(mihoyoService.achievements(UserContext.require(), game, force));
     }
 
     @GetMapping("/characters")
     public R<com.fasterxml.jackson.databind.JsonNode> characters(
-            @RequestParam(defaultValue = "genshin") String game) {
-        return R.ok(mihoyoService.characters(UserContext.require(), game));
+            @RequestParam(defaultValue = "genshin") String game,
+            @RequestParam(defaultValue = "false") boolean force) {
+        return R.ok(mihoyoService.characters(UserContext.require(), game, force));
     }
 
     @GetMapping("/character-detail")
     public R<com.fasterxml.jackson.databind.JsonNode> characterDetail(
             @RequestParam long avatarId,
-            @RequestParam(defaultValue = "genshin") String game) {
-        return R.ok(mihoyoService.characterDetail(UserContext.require(), game, avatarId));
+            @RequestParam(defaultValue = "genshin") String game,
+            @RequestParam(defaultValue = "false") boolean force) {
+        return R.ok(mihoyoService.characterDetail(UserContext.require(), game, avatarId, force));
     }
 }

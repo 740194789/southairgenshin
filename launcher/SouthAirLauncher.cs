@@ -1437,6 +1437,158 @@ namespace SouthAirLauncher
             {
                 StopGachaProxy(true);
             }
+            else if (message.IndexOf("mihoyoLogin", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                OpenMihoyoLoginWindow();
+            }
+        }
+
+        /* ---------------- 米游社登录（内嵌窗口） ---------------- */
+
+        /** 登录窗口只保留一个实例，重复点击时激活已有窗口 */
+        private Form mihoyoLoginForm;
+
+        /** 页面点「在小助手中登录」：弹出内嵌浏览器，登录成功后把 Cookie 回传给页面 */
+        private async void OpenMihoyoLoginWindow()
+        {
+            if (mihoyoLoginForm != null && !mihoyoLoginForm.IsDisposed)
+            {
+                mihoyoLoginForm.Activate();
+                return;
+            }
+            try
+            {
+                if (coreEnvironment == null)
+                {
+                    string userData = Path.Combine(dataDir, "webview2");
+                    Directory.CreateDirectory(userData);
+                    coreEnvironment = await CoreWebView2Environment.CreateAsync(null, userData, null);
+                }
+
+                Form form = new Form();
+                form.Text = "米游社登录 · 南空提瓦特小助手";
+                form.StartPosition = FormStartPosition.CenterParent;
+                form.MinimizeBox = false;
+                form.MaximizeBox = false;
+                form.ShowInTaskbar = false;
+                form.BackColor = UiColors.Bg;
+                form.Font = new Font("Microsoft YaHei UI", 9f);
+                form.Size = new Size((int)Math.Round(560 * uiScale), (int)Math.Round(780 * uiScale));
+                form.FormClosed += delegate { mihoyoLoginForm = null; };
+                mihoyoLoginForm = form;
+
+                // 先加填充区域，再加底部条：后添加的控件先参与停靠，底部条才不会被盖住
+                WebView2 view = new WebView2();
+                view.Dock = DockStyle.Fill;
+                view.DefaultBackgroundColor = Color.White;
+                form.Controls.Add(view);
+
+                Panel bar = new Panel();
+                bar.Dock = DockStyle.Bottom;
+                bar.Height = (int)Math.Round(58 * uiScale);
+                bar.BackColor = UiColors.Card;
+                form.Controls.Add(bar);
+
+                Label hint = new Label();
+                hint.Dock = DockStyle.Fill;
+                hint.Text = "登录成功会自动读取 Cookie 并关闭窗口；没有反应时点右侧按钮。";
+                hint.ForeColor = UiColors.TextDim;
+                hint.TextAlign = ContentAlignment.MiddleLeft;
+                hint.Padding = new Padding((int)Math.Round(16 * uiScale), 0, 0, 0);
+                bar.Controls.Add(hint);
+
+                Button read = new Button();
+                read.Text = "读取登录状态";
+                read.Width = (int)Math.Round(128 * uiScale);
+                read.FlatStyle = FlatStyle.Flat;
+                read.FlatAppearance.BorderColor = UiColors.Line;
+                read.BackColor = UiColors.Hover;
+                read.ForeColor = UiColors.GoldLight;
+                read.Dock = DockStyle.Right;
+                bar.Controls.Add(read);
+
+                await view.EnsureCoreWebView2Async(coreEnvironment);
+                CoreWebView2 core = view.CoreWebView2;
+                core.Settings.AreDefaultContextMenusEnabled = false;
+                core.Settings.AreDevToolsEnabled = false;
+                core.Settings.IsStatusBarEnabled = false;
+                // 米游社对旧内核 UA 有兼容提示，这里固定成常见 Chrome 版本
+                core.Settings.UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                    + "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
+
+                read.Click += delegate { ReadMihoyoCookie(core, form); };
+                core.NavigationCompleted += delegate { ReadMihoyoCookie(core, form); };
+
+                core.Navigate("https://user.mihoyo.com/");
+                form.Show(this);
+            }
+            catch (Exception ex)
+            {
+                mihoyoLoginForm = null;
+                AppendLog("打开米游社登录窗口失败：" + ex.Message);
+                PostLauncherJson("{\"action\":\"mihoyoCookie\",\"cookie\":\"\",\"message\":\""
+                    + EscapeJsonText("登录窗口打开失败：" + ex.Message) + "\"}");
+            }
+        }
+
+        /** 读取内嵌页面里的米游社 Cookie；拿到登录票据就回传页面并关闭窗口 */
+        private async void ReadMihoyoCookie(CoreWebView2 core, Form form)
+        {
+            if (core == null || form == null || form.IsDisposed)
+            {
+                return;
+            }
+            try
+            {
+                // 登录跳转后 Cookie 写入略有延迟，等一会儿再读
+                await Task.Delay(1500);
+                if (form.IsDisposed)
+                {
+                    return;
+                }
+                List<CoreWebView2Cookie> cookies = new List<CoreWebView2Cookie>();
+                string[] uris =
+                {
+                    "https://user.mihoyo.com/",
+                    "https://webstatic.mihoyo.com/",
+                    "https://api-takumi.mihoyo.com/",
+                    "https://mihoyo.com/"
+                };
+                foreach (string uri in uris)
+                {
+                    try
+                    {
+                        cookies.AddRange(await core.CookieManager.GetCookiesAsync(uri));
+                    }
+                    catch
+                    {
+                        // 单个域读取失败不影响其它域
+                    }
+                }
+                string cookie = MihoyoCookiePicker.Build(cookies);
+                if (cookie == null)
+                {
+                    return;
+                }
+                PostLauncherJson("{\"action\":\"mihoyoCookie\",\"cookie\":\""
+                    + EscapeJsonText(cookie) + "\"}");
+                AppendLog("已从内嵌登录窗口读取米游社 Cookie");
+                form.Close();
+            }
+            catch (Exception ex)
+            {
+                AppendLog("读取米游社 Cookie 失败：" + ex.Message);
+            }
+        }
+
+        private static string EscapeJsonText(string text)
+        {
+            if (text == null)
+            {
+                return string.Empty;
+            }
+            return text.Replace("\\", "\\\\").Replace("\"", "\\\"")
+                .Replace("\r", "\\r").Replace("\n", "\\n");
         }
 
         /// <summary>抓取原神窗口画面，转成 JPEG data URL 回传给页面做资源识别。</summary>
@@ -3411,6 +3563,69 @@ namespace SouthAirLauncher
 
         [DllImport("user32.dll")]
         private static extern bool IsWindowVisible(IntPtr handle);
+    }
+
+    /* ============================ 米游社 Cookie 整理 ============================ */
+
+    /**
+     * 从内嵌登录窗口的 Cookie 里挑出接口需要的登录票据。
+     *
+     * <p>米游社网页登录后会在 .mihoyo.com 上写入 ltuid / ltoken 或 _v2 版本，
+     * 这里按域名去重合并，只要凑齐 uid 与 token 就能用，其余统计类 Cookie 不带。</p>
+     */
+    internal static class MihoyoCookiePicker
+    {
+        /** 需要带回的 Cookie 名；v1 / v2 同时带上，兼容不同接口版本 */
+        private static readonly string[] Names =
+        {
+            "ltuid", "ltoken", "ltuid_v2", "ltoken_v2",
+            "cookie_token", "cookie_token_v2", "account_id", "account_id_v2",
+            "stuid", "stoken", "mid"
+        };
+
+        public static string Build(List<CoreWebView2Cookie> cookies)
+        {
+            if (cookies == null || cookies.Count == 0)
+            {
+                return null;
+            }
+            Dictionary<string, string> picked = new Dictionary<string, string>();
+            foreach (CoreWebView2Cookie cookie in cookies)
+            {
+                if (cookie == null || cookie.Name == null || cookie.Value == null)
+                {
+                    continue;
+                }
+                if (Array.IndexOf(Names, cookie.Name) < 0 || cookie.Value.Length == 0)
+                {
+                    continue;
+                }
+                picked[cookie.Name] = cookie.Value;
+            }
+            bool hasUid = picked.ContainsKey("ltuid") || picked.ContainsKey("ltuid_v2")
+                || picked.ContainsKey("account_id") || picked.ContainsKey("stuid");
+            bool hasToken = picked.ContainsKey("ltoken") || picked.ContainsKey("ltoken_v2")
+                || picked.ContainsKey("cookie_token_v2") || picked.ContainsKey("stoken");
+            if (!hasUid || !hasToken)
+            {
+                return null;
+            }
+            StringBuilder text = new StringBuilder();
+            foreach (string name in Names)
+            {
+                string value;
+                if (!picked.TryGetValue(name, out value))
+                {
+                    continue;
+                }
+                if (text.Length > 0)
+                {
+                    text.Append("; ");
+                }
+                text.Append(name).Append('=').Append(value);
+            }
+            return text.ToString();
+        }
     }
 
     /* ============================ 抽卡链接自动获取 ============================ */

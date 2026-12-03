@@ -71,6 +71,15 @@ public class BackupService {
 
     @Transactional(readOnly = true)
     public FullBackupVO exportAll(Long userId) {
+        return exportAll(userId, false);
+    }
+
+    /**
+     * @param markNewest 把每条资源标记为刚修改：覆盖上传云端时使用，
+     *                   另一端才会判定本机这份最新；必须在计算校验值之前完成
+     */
+    @Transactional(readOnly = true)
+    public FullBackupVO exportAll(Long userId, boolean markNewest) {
         FullBackupVO backup = new FullBackupVO();
         backup.setExportedAt(LocalDateTime.now());
         for (String game : GAMES) {
@@ -82,7 +91,23 @@ public class BackupService {
                 backup.getProfiles().put(key, export(userId, key));
             }
         }
+        if (markNewest) {
+            long stamp = System.currentTimeMillis();
+            for (BackupVO game : backup.getGames().values()) {
+                markResourceNewest(game, stamp);
+            }
+            for (BackupVO game : backup.getProfiles().values()) {
+                markResourceNewest(game, stamp);
+            }
+        }
         return backup;
+    }
+
+    private void markResourceNewest(BackupVO backup, long stamp) {
+        AccountResource resource = backup == null ? null : backup.getResource();
+        if (resource != null) {
+            resource.setEditedAt(stamp);
+        }
     }
 
     /**
