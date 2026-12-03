@@ -950,7 +950,7 @@
 
     function poolStatsPanelHtml(data, active) {
         var all = data.poolStats || [];
-        var list = active && active !== PULL_POOL_ALL
+        var list = active
             ? all.filter(function (item) { return item.pool === active; })
             : all;
         if (!list.length) {
@@ -969,7 +969,7 @@
 
         return '<section class="panel pool-stats-panel">'
             + '<h3>卡池保底统计<span class="pool-tag">'
-            + esc(active && active !== PULL_POOL_ALL ? poolLabel(active) : '保底 · 出货') + '</span></h3>'
+            + esc(active ? poolLabel(active) : '保底 · 出货') + '</span></h3>'
             + '<div class="pool-stat-list">'
             + list.map(function (item) {
                 var percent = item.cap > 0
@@ -1075,22 +1075,30 @@
             var host = $('#stats-pity-content');
             if (host && cache.stats) {
                 host.innerHTML = statsPityContentHtml(cache.stats,
-                    cache.statsPools[state.game] || PULL_POOL_ALL);
+                    resolveStatsPool(cache.stats, cache.statsPools[state.game]));
             }
         });
     }
 
     /* ---------------- 抽卡期望 ---------------- */
 
-    /* 保底分析的卡池筛选：全部 + 有记录 / 有保底数据的卡池 */
-    var PULL_POOL_ALL = 'all';
-
+    /* 保底分析的卡池筛选：只列出有记录 / 有保底数据的卡池 */
     function statsPoolOptions(data) {
-        var options = [{ key: PULL_POOL_ALL, label: '全部' }];
-        (data.poolStats || []).forEach(function (item) {
-            options.push({ key: item.pool, label: poolLabel(item.pool) });
+        return (data.poolStats || []).map(function (item) {
+            return { key: item.pool, label: poolLabel(item.pool) };
         });
-        return options;
+    }
+
+    /** 当前选中的卡池：缓存值不在列表里时退回第一个卡池，没有卡池时返回空串 */
+    function resolveStatsPool(data, value) {
+        var options = statsPoolOptions(data || {});
+        var exists = options.some(function (option) {
+            return option.key === value;
+        });
+        if (exists) {
+            return value;
+        }
+        return options.length ? options[0].key : '';
     }
 
     function statsPoolFilterHtml(data, active) {
@@ -1104,8 +1112,8 @@
 
     function statsPityContentHtml(data, active) {
         var g = gameConfig();
-        var showCapture = state.game === 'genshin'
-            && (active === PULL_POOL_ALL || active === g.charPool);
+        // 捕获明光只跟角色卡池有关
+        var showCapture = state.game === 'genshin' && active === g.charPool;
         return (showCapture ? capturePanelHtml(data) : '') + poolStatsPanelHtml(data, active);
     }
 
@@ -2379,6 +2387,17 @@
 
         weaponInput.addEventListener('click', function () {
             loadCalcList('weapon').then(function (items) {
+                // 只看四星 / 五星武器，并按稀有度分页
+                var rankOf = {};
+                var names = [];
+                items.forEach(function (item) {
+                    var rank = Number(item.rank) || 0;
+                    if (!item.name || rank < 4) {
+                        return;
+                    }
+                    rankOf[item.name] = rank;
+                    names.push(item.name);
+                });
                 openNamePicker(calcState.weaponName, function (name) {
                     var found = items.filter(function (item) {
                         return item.name === name;
@@ -2389,7 +2408,7 @@
                     calcState.weaponId = found.id;
                     calcState.weaponName = found.name;
                     weaponInput.value = found.name;
-                }, { names: items.map(function (item) { return item.name; }), label: '武器', title: '选择武器' });
+                }, { names: names, rankOf: rankOf, label: '武器', title: '选择武器' });
             }).catch(function (err) {
                 toast(err.message, 'error');
             });
@@ -2971,10 +2990,10 @@
     function renderPullChart(real) {
         var all = (cache.stats && cache.stats.fiveStarRecords) || [];
         cache.pullReal = real;
-        var selected = cache.statsPool || PULL_POOL_ALL;
-        var list = selected === PULL_POOL_ALL ? all : all.filter(function (item) {
+        var selected = cache.statsPool || '';
+        var list = selected ? all.filter(function (item) {
             return (item.pool || '未知卡池') === selected;
-        });
+        }) : all;
         var points = pullChartPoints(list, real);
         var wrap = $('#pull-chart-wrap');
         var summary = $('#pull-summary');
@@ -2982,8 +3001,8 @@
         if (!wrap) {
             return;
         }
-        wrap.innerHTML = pullChartHtml(points, selected === PULL_POOL_ALL
-            ? '还没有五星记录' : poolLabel(selected) + ' 还没有五星记录');
+        wrap.innerHTML = pullChartHtml(points, selected
+            ? poolLabel(selected) + ' 还没有五星记录' : '还没有五星记录');
         if (toggle) {
             toggle.textContent = real ? '显示原始抽数' : '显示真实抽数';
             toggle.classList.toggle('active', real);
@@ -2993,13 +3012,13 @@
             total += point.value;
         });
         if (summary) {
-            var scope = selected === PULL_POOL_ALL ? '' : poolLabel(selected) + '：';
+            var scope = selected ? poolLabel(selected) + '：' : '';
             if (real) {
                 var hidden = list.filter(function (item) {
                     return item.isUp !== true;
                 }).length;
                 summary.textContent = scope + '已隐藏 ' + hidden + ' 次歪的记录 · 抽到 UP 一共用了 '
-                    + total + ' 抽（含歪掉的抽数' + (selected === PULL_POOL_ALL ? '，按卡池分别累计' : '') + '）';
+                    + total + ' 抽（含歪掉的抽数）';
             } else {
                 summary.textContent = scope + '共 ' + points.length + ' 次五星，合计 ' + total
                     + ' 抽；深色柱为歪掉的五星';
@@ -3019,22 +3038,7 @@
         renderPullChart(false);
     }
 
-    /**
-     * 保底分析按卡池筛选显隐：选「全部」时看抽卡统计，选具体卡池时看五星抽数。
-     */
-    function applyStatsScope(pool) {
-        var all = !pool || pool === PULL_POOL_ALL;
-        var luck = $('#stats-luck-panel');
-        var pull = $('#stats-pull-panel');
-        if (luck) {
-            luck.hidden = !all;
-        }
-        if (pull) {
-            pull.hidden = all;
-        }
-    }
-
-    /** 保底分析的统一卡池筛选：同时刷新保底面板、五星抽数与模块显隐。 */
+    /** 保底分析的卡池筛选：同时刷新保底面板与五星抽数。 */
     function bindStatsPoolFilter(data) {
         var bar = $('#stats-pool-filter');
         if (!bar) {
@@ -3061,7 +3065,6 @@
                 wrap.hidden = !html;
             }
             renderPullChart(cache.pullReal);
-            applyStatsScope(pool);
         });
     }
 
@@ -4379,14 +4382,7 @@
             cache.calendar = calendar;
             cache.stats = data;
             cache.statsPools = cache.statsPools || {};
-            var poolOptions = statsPoolOptions(data);
-            var activePool = cache.statsPools[state.game] || PULL_POOL_ALL;
-            var poolExists = poolOptions.some(function (option) {
-                return option.key === activePool;
-            });
-            if (!poolExists) {
-                activePool = PULL_POOL_ALL;
-            }
+            var activePool = resolveStatsPool(data, cache.statsPools[state.game]);
             cache.statsPools[state.game] = activePool;
             cache.statsPool = activePool;
 
@@ -4402,20 +4398,23 @@
                     + '</div>'
                     + '<section class="panel"><h3>最近出货<span class="pool-tag">最近 '
                     + (data.recentWishes || []).length + ' 条</span></h3>'
-                    + miniWishes(data.recentWishes) + '</section>';
+                    + miniWishes(data.recentWishes) + '</section>'
+                    + luckPanelHtml(data);
                 return;
             }
 
             if (tab === 'pity') {
+                if (!activePool) {
+                    el.innerHTML = emptyHtml('还没有抽卡记录，录入后可以查看各卡池的保底进度');
+                    return;
+                }
                 var pityHtml = statsPityContentHtml(data, activePool);
                 el.innerHTML = statsPoolFilterHtml(data, activePool)
                     + '<div class="stats-duo" id="stats-pity-content"'
                     + (pityHtml ? '' : ' hidden') + '>' + pityHtml + '</div>'
-                    + luckPanelHtml(data)
                     + pullPanelHtml();
                 bindStatsPoolFilter(data);
                 bindPullChart();
-                applyStatsScope(activePool);
                 bindStatsDelegates('view-wishes');
                 return;
             }
@@ -4658,18 +4657,41 @@
         var lists = nameLists(state.game);
         var groups;
         if (options.names) {
-            // 传入限定名单时仍按角色 / 武器分组，只有一类时退化成单页签
-            var chosen = options.names.slice();
-            groups = [
-                { key: 'characters', label: g.itemTypes[0], list: chosen.filter(function (name) {
-                    return lists.weapons.indexOf(name) < 0;
-                }) },
-                { key: 'weapons', label: g.itemTypes[1], list: chosen.filter(function (name) {
-                    return lists.weapons.indexOf(name) >= 0;
-                }) }
-            ].filter(function (group) {
-                return group.list.length > 0;
+            // 同名只保留一个：图鉴里「旅行者」每个元素都有一条记录，选择时合并成一个
+            var chosen = [];
+            var seenNames = {};
+            options.names.forEach(function (name) {
+                if (!name || seenNames[name]) {
+                    return;
+                }
+                seenNames[name] = true;
+                chosen.push(name);
             });
+            if (options.rankOf) {
+                // 武器按四星 / 五星分页，比角色 / 武器分组更好用
+                groups = [
+                    { key: 'five', label: '五星', list: chosen.filter(function (name) {
+                        return Number(options.rankOf[name]) >= 5;
+                    }) },
+                    { key: 'four', label: '四星', list: chosen.filter(function (name) {
+                        return Number(options.rankOf[name]) === 4;
+                    }) }
+                ].filter(function (group) {
+                    return group.list.length > 0;
+                });
+            } else {
+                // 传入限定名单时仍按角色 / 武器分组，只有一类时退化成单页签
+                groups = [
+                    { key: 'characters', label: g.itemTypes[0], list: chosen.filter(function (name) {
+                        return lists.weapons.indexOf(name) < 0;
+                    }) },
+                    { key: 'weapons', label: g.itemTypes[1], list: chosen.filter(function (name) {
+                        return lists.weapons.indexOf(name) >= 0;
+                    }) }
+                ].filter(function (group) {
+                    return group.list.length > 0;
+                });
+            }
             if (!groups.length) {
                 groups = [{ key: 'custom', label: options.label || '可选', list: chosen }];
             }
@@ -4687,12 +4709,13 @@
             });
         }
         var active = groups[0] ? groups[0].key : '';
-        if (currentName && lists.weapons.indexOf(currentName) >= 0) {
-            var weaponGroup = groups.filter(function (group) {
-                return group.key === 'weapons';
+        if (currentName) {
+            // 当前名称所在的分组默认选中，编辑旧记录时不会跳错页
+            var matched = groups.filter(function (group) {
+                return group.list.indexOf(currentName) >= 0;
             })[0];
-            if (weaponGroup) {
-                active = 'weapons';
+            if (matched) {
+                active = matched.key;
             }
         }
 

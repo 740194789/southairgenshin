@@ -133,7 +133,7 @@ public class BackupService {
         if (!uid.isEmpty()) {
             profileService.ensure(userId, GameType.base(targetKey), uid);
         }
-        return importData(userId, targetKey, data, mode);
+        return importData(userId, targetKey, data, mode, true);
     }
 
     /** 档案键校验：只接受 genshin / starrail 或它们加 #UID 的形式 */
@@ -202,6 +202,16 @@ public class BackupService {
 
     @Transactional
     public ImportResultVO importData(Long userId, String game, BackupVO backup, String mode) {
+        return importData(userId, game, backup, mode, false);
+    }
+
+    /**
+     * @param forceResource 档案同步等主动操作时强制采用来源资源，
+     *                      避免目标档案刚打开过资源页导致编辑时间更新而跳过同步
+     */
+    @Transactional
+    public ImportResultVO importData(Long userId, String game, BackupVO backup, String mode,
+                                     boolean forceResource) {
         if (backup == null) {
             throw new BusinessException("导入内容为空");
         }
@@ -228,7 +238,7 @@ public class BackupService {
         result.setMode(replace ? "replace" : "merge");
 
         if (backup.getResource() != null) {
-            applyResource(userId, gameKey, backup.getResource());
+            applyResource(userId, gameKey, backup.getResource(), forceResource);
             result.setResourceUpdated(true);
         }
 
@@ -298,17 +308,19 @@ public class BackupService {
         return result;
     }
 
-    private void applyResource(Long userId, String game, AccountResource source) {
+    private void applyResource(Long userId, String game, AccountResource source, boolean force) {
         AccountResource target = resourceRepository.findByUserIdAndGame(userId, game).orElseGet(() -> {
             AccountResource created = new AccountResource();
             created.setUserId(userId);
             created.setGame(game);
             return created;
         });
-        // 两边都有修改时间时，保留更新的那一份，避免同步把本地刚改的数据覆盖掉
+        // 两边都有修改时间时，保留更新的那一份，避免同步把本地刚改的数据覆盖掉。
+        // 主动的档案同步（force）直接采用来源这份。
         Long sourceAt = source.getEditedAt();
         Long targetAt = target.getEditedAt();
-        if (target.getId() != null && sourceAt != null && targetAt != null && targetAt > sourceAt) {
+        if (!force && target.getId() != null && sourceAt != null && targetAt != null
+                && targetAt > sourceAt) {
             return;
         }
         target.setPrimogems(clampLong(source.getPrimogems(), 0L, MAX_PRIMOGEMS, 0L));
@@ -325,8 +337,10 @@ public class BackupService {
         // 沿用来源的累积基准日，下次读取时按差额补算，避免丢失两端之间的每日原石
         target.setLastAccrualDate(StringUtils.hasText(source.getLastAccrualDate())
                 ? source.getLastAccrualDate() : LocalDate.now().toString());
-        // 导入不是手动修改：保留来源的手动修改时间，避免本机因此被误判为最新
-        target.setEditedAt(sourceAt != null ? sourceAt : targetAt);
+        // 导入不是手动修改：保留来源的手动修改时间，避免本机因此被误判为最新；
+        // 主动同步时标记为刚修改，确保另一端也采用这份资源
+        target.setEditedAt(force ? System.currentTimeMillis()
+                : (sourceAt != null ? sourceAt : targetAt));
         resourceRepository.save(target);
     }
 
