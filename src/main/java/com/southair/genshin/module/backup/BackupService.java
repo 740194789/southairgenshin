@@ -344,8 +344,9 @@ public class BackupService {
         target.setWishTime(wishTime);
         target.setNote(truncate(trim(source.getNote()), 255));
         target.setCaptureTriggered(Boolean.TRUE.equals(source.getCaptureTriggered()));
+        // 旧记录可能没有 uid：缺省时用目标档案的 UID 兜底
         String uid = trim(source.getUid());
-        if (uid.isEmpty()) {
+        if (uid == null || uid.isEmpty()) {
             uid = GameType.profileUid(game);
         }
         target.setUid(truncate(uid, 32));
