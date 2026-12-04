@@ -1473,8 +1473,8 @@ namespace SouthAirLauncher
                 form.ShowInTaskbar = false;
                 form.BackColor = UiColors.Bg;
                 form.Font = new Font("Microsoft YaHei UI", 9f);
-                // 手机版页面会按横竖屏提示「把设备转过来」，这里直接用横屏窗口，PC 上不需要旋转
-                form.Size = new Size((int)Math.Round(1000 * uiScale), (int)Math.Round(660 * uiScale));
+                // 签到页是手机竖屏 H5：窗口做成手机比例，避免弹出「请把设备竖/横过来」的提示
+                form.ClientSize = new Size((int)Math.Round(400 * uiScale), (int)Math.Round(820 * uiScale));
                 form.FormClosed += delegate
                 {
                     mihoyoLoginForm = null;
@@ -1525,6 +1525,21 @@ namespace SouthAirLauncher
 
                 read.Click += delegate { ReadMihoyoCookie(core, form); };
                 core.NavigationCompleted += delegate { ReadMihoyoCookie(core, form); };
+                // 记录页面实际视口，便于排查横竖屏提示
+                core.NavigationCompleted += async (sender3, args3) =>
+                {
+                    try
+                    {
+                        string info = await core.ExecuteScriptAsync(
+                            "window.innerWidth + 'x' + window.innerHeight"
+                            + " + ' portrait=' + (window.innerHeight > window.innerWidth)");
+                        AppendLog("米游社登录页视口：" + info);
+                    }
+                    catch
+                    {
+                        // 页面未就绪时忽略
+                    }
+                };
 
                 // 签到页的「登录」是弹出小窗口，WebView2 默认会拦截；这里自己开一个共用配置的弹窗
                 core.NewWindowRequested += async (sender2, args) =>
@@ -1540,8 +1555,8 @@ namespace SouthAirLauncher
                         popup.MinimizeBox = false;
                         popup.MaximizeBox = false;
                         popup.BackColor = Color.White;
-                        popup.Size = new Size((int)Math.Round(900 * uiScale),
-                            (int)Math.Round(620 * uiScale));
+                        popup.ClientSize = new Size((int)Math.Round(400 * uiScale),
+                            (int)Math.Round(760 * uiScale));
 
                         WebView2 popupView = new WebView2();
                         popupView.Dock = DockStyle.Fill;
