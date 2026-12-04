@@ -2904,6 +2904,7 @@
         return '<section class="panel luck-panel" id="stats-luck-panel">'
             + '<h3>抽卡统计<span class="pool-tag">角色活动 · ' + esc(g.weaponPool) + '</span></h3>'
             + '<div class="stat-grid">'
+            + statCard('出货记录', data.wishCount, '全部抽卡记录')
             + statCard('一共抽过', fmt(data.totalPulls || 0) + ' 抽',
                 '五星 ' + data.fiveStarWishes + ' 次')
             + statCard('歪了几次', (data.lostCount || 0) + ' 次',
@@ -4083,12 +4084,13 @@
             return;
         }
         var g = gameConfig();
-        var active = cache.wishTab || 'records';
+        // 默认停在概览，记录列表改为最后一个分组
+        var active = cache.wishTab || 'overview';
         var known = WISH_TABS.some(function (tab) {
             return tab.key === active;
         });
         if (!known) {
-            active = 'records';
+            active = 'overview';
         }
         cache.wishTab = active;
         page.innerHTML = '<div class="page-head">'
@@ -4390,19 +4392,11 @@
             cache.statsPool = activePool;
 
             if (tab === 'overview') {
-                el.innerHTML = '<div class="stat-grid">'
-                    + statCard('出货记录', data.wishCount, '四星 ' + data.fourStarWishes + ' 次')
-                    + statCard('五星出货', data.fiveStarWishes,
-                        '出货率 ' + data.fiveStarRate + '%', 'gold')
-                    + statCard('四星出货', data.fourStarWishes, '占总记录 '
-                        + (data.wishCount
-                            ? Math.round(data.fourStarWishes * 100 / data.wishCount) : 0) + '%', 'purple')
-                    + statCard('五星平均抽数', data.avgFiveStarPity, '按记录中的保底进度')
-                    + '</div>'
+                // 抽卡统计放最上面，出货记录已并入其中；单独的星级统计不再单列
+                el.innerHTML = luckPanelHtml(data)
                     + '<section class="panel"><h3>最近出货<span class="pool-tag">最近 '
                     + (data.recentWishes || []).length + ' 条</span></h3>'
-                    + miniWishes(data.recentWishes) + '</section>'
-                    + luckPanelHtml(data);
+                    + miniWishes(data.recentWishes) + '</section>';
                 return;
             }
 
