@@ -1544,13 +1544,23 @@ namespace SouthAirLauncher
                         WebView2 popupView = new WebView2();
                         popupView.Dock = DockStyle.Fill;
                         popup.Controls.Add(popupView);
-                        popup.Show(form);
 
                         await popupView.EnsureCoreWebView2Async(loginEnvironment);
                         CoreWebView2 popupCore = popupView.CoreWebView2;
                         popupCore.Settings.UserAgent = core.Settings.UserAgent;
+                        popupCore.Settings.AreDevToolsEnabled = false;
+                        popupCore.Settings.IsStatusBarEnabled = false;
                         popupCore.WindowCloseRequested += delegate { popup.Close(); };
                         args.NewWindow = popupCore;
+                        popup.Show(form);
+
+                        // 有些页面用 window.open 后自己写内容（about:blank），只有真实网址才需要手动导航
+                        string target = args.Uri;
+                        if (!string.IsNullOrEmpty(target)
+                            && !target.StartsWith("about:", StringComparison.OrdinalIgnoreCase))
+                        {
+                            popupCore.Navigate(target);
+                        }
                     }
                     catch (Exception ex)
                     {
@@ -3695,10 +3705,11 @@ namespace SouthAirLauncher
                 }
                 picked[cookie.Name] = cookie.Value;
             }
-            bool hasUid = picked.ContainsKey("ltuid") || picked.ContainsKey("ltuid_v2")
-                || picked.ContainsKey("account_id") || picked.ContainsKey("stuid");
-            bool hasToken = picked.ContainsKey("ltoken") || picked.ContainsKey("ltoken_v2")
-                || picked.ContainsKey("cookie_token_v2") || picked.ContainsKey("stoken");
+            bool hasUid = picked.ContainsKey("ltuid") || picked.ContainsKey("account_id")
+                || picked.ContainsKey("stuid");
+            // 战绩 / 便笺接口只认 v1 的 ltoken / cookie_token；
+            // 只有 v2 票据时不能算登录成功，否则窗口会在登录前就被关掉
+            bool hasToken = picked.ContainsKey("ltoken") || picked.ContainsKey("cookie_token");
             if (!hasUid || !hasToken)
             {
                 return null;
