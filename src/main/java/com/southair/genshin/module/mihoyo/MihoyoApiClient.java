@@ -39,8 +39,6 @@ public class MihoyoApiClient {
 
     private static final String WEB_REFERER = "https://webstatic.mihoyo.com/";
     private static final String SIGN_REFERER = "https://webstatic.mihoyo.com/bbs/event/signin-ys/index.html";
-    private static final char[] RANDOM_CHARS =
-            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".toCharArray();
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private final MihoyoProperties properties;
@@ -343,7 +341,13 @@ public class MihoyoApiClient {
         headers.set("DS", ds(query, body));
         headers.set("x-rpc-app_version", properties.getAppVersion());
         headers.set("x-rpc-client_type", String.valueOf(properties.getClientType()));
-        headers.set("x-rpc-device_id", UUID.randomUUID().toString());
+        // 设备 ID 必须稳定：每次请求都换 UUID 会被米游社判定为异常环境（5003）
+        headers.set("x-rpc-device_id", deviceId(cookie));
+        String deviceFp = cookieValue(cookie, "DEVICEFP");
+        if (!deviceFp.isEmpty()) {
+            headers.set("x-rpc-device_fp", deviceFp);
+        }
+        headers.set("x-rpc-channel", "miyoushe");
         if (body != null && url.contains("/event/luna/sign")) {
             headers.set("x-rpc-signgame", GameType.isStarRail(game) ? "hkrpg" : "genshin");
         }
@@ -388,16 +392,26 @@ public class MihoyoApiClient {
 
     /**
      * Web 端 DS 签名：md5("salt=..&t=..&r=..&b=..&q=..")，返回 "t,r,sign"。
+     * r 为 6 位数字，q 为按参数名排序后的查询串；排序或格式不对容易被判风控（5003 / 1034）。
      */
     private String ds(String query, String body) {
         long t = System.currentTimeMillis() / 1000;
-        String r = randomText(6);
+        String r = String.valueOf(100001 + RANDOM.nextInt(100000));
         String raw = "salt=" + properties.getSalt()
                 + "&t=" + t
                 + "&r=" + r
                 + "&b=" + (body == null ? "" : body)
-                + "&q=" + (query == null ? "" : query);
+                + "&q=" + sortedQuery(query);
         return t + "," + r + "," + md5(raw);
+    }
+
+    private static String sortedQuery(String query) {
+        if (query == null || query.isEmpty()) {
+            return "";
+        }
+        String[] parts = query.split("&");
+        java.util.Arrays.sort(parts);
+        return String.join("&", parts);
     }
 
     private static String md5(String text) {
@@ -415,12 +429,42 @@ public class MihoyoApiClient {
         }
     }
 
-    private static String randomText(int length) {
-        StringBuilder sb = new StringBuilder(length);
-        for (int i = 0; i < length; i++) {
-            sb.append(RANDOM_CHARS[RANDOM.nextInt(RANDOM_CHARS.length)]);
+    /** 取 Cookie 里的某个键值，找不到返回空串 */
+    private static String cookieValue(String cookie, String key) {
+        if (cookie == null || cookie.isEmpty()) {
+            return "";
         }
-        return sb.toString();
+        for (String part : cookie.split(";")) {
+            int eq = part.indexOf('=');
+            if (eq <= 0) {
+                continue;
+            }
+            if (part.substring(0, eq).trim().equalsIgnoreCase(key)) {
+                return part.substring(eq + 1).trim();
+            }
+        }
+        return "";
+    }
+
+    /** 设备 ID：优先沿用 Cookie 里的 _MHYUUID，否则按账号生成固定 UUID */
+    private static String deviceId(String cookie) {
+        String uuid = cookieValue(cookie, "_MHYUUID");
+        if (!uuid.isEmpty()) {
+            return uuid;
+        }
+        String account = cookieValue(cookie, "ltuid_v2");
+        if (account.isEmpty()) {
+            account = cookieValue(cookie, "ltuid");
+        }
+        if (account.isEmpty()) {
+            account = cookieValue(cookie, "account_id");
+        }
+        if (account.isEmpty()) {
+            account = cookieValue(cookie, "stuid");
+        }
+        String seed = account.isEmpty() ? cookie : account;
+        return UUID.nameUUIDFromBytes(("southair-mihoyo-" + seed).getBytes(StandardCharsets.UTF_8))
+                .toString();
     }
 
     /**

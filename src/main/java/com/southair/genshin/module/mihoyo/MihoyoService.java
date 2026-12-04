@@ -585,8 +585,9 @@ public class MihoyoService {
         if (code == -100 || code == -101 || code == 1008 || code == 10001) {
             return new BusinessException("米游社 Cookie 已失效，请在设置中重新获取并绑定");
         }
-        if (code == 1034) {
-            return new BusinessException("米游社要求人机验证，请稍后再试");
+        if (code == 5003 || code == 10035 || code == 10041 || code == 1034) {
+            return new BusinessException("米游社风控要求人机验证（错误码 " + code + "）："
+                    + "请用手机打开米游社 App → 我的 → 原神战绩，等页面加载出数据后再回来重试");
         }
         if (code == 10102) {
             return new BusinessException("这个账号今天已经签到过了");
