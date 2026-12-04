@@ -99,9 +99,11 @@ public class CloudSyncService {
             throw new BusinessException("本地数据过大，暂时无法同步");
         }
 
+        // 云端 HTTP 访问服务请求体上限 100KB：数据一多就压不过来，超过阈值先 gzip 再加密
+        boolean compress = plain.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 24 * 1024;
         Map<String, Object> body = baseBody("push");
         body.put("code", normalized);
-        body.put("payload", CloudCrypto.encrypt(plain, normalized));
+        body.put("payload", CloudCrypto.encrypt(plain, normalized, compress));
         body.put("prevUpdatedAt", prevUpdatedAt == null || prevUpdatedAt <= 0 ? null : prevUpdatedAt);
         JsonNode result = call(serviceUrl, body);
 
@@ -162,6 +164,13 @@ public class CloudSyncService {
             HttpEntity<String> entity = new HttpEntity<>(objectMapper.writeValueAsString(body), headers);
             text = restTemplate.postForObject(serviceUrl.trim(), entity, String.class);
         } catch (RestClientException e) {
+            String detail = e.getMessage() == null ? "" : e.getMessage();
+            if (detail.contains("413")) {
+                throw new BusinessException("云端拒绝了过大的数据，请升级到最新版本后重试");
+            }
+            if (detail.contains("timed out") || detail.contains("Timeout")) {
+                throw new BusinessException("云端同步超时，请检查网络后重试");
+            }
             throw new BusinessException("无法连接云端同步服务，请检查网络或服务地址");
         } catch (Exception e) {
             throw new BusinessException("云端同步请求失败");

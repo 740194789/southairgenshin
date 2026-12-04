@@ -18,10 +18,14 @@ import java.util.regex.Pattern;
  * id      = SHA-256("southair-sync-v1|" + code + "|id") 前 32 位
  * encKey  = SHA-256("southair-sync-v1|" + code + "|enc")
  * macKey  = SHA-256("southair-sync-v1|" + code + "|mac")
- * 密文串  = "1.&lt;iv 16 hex&gt;.&lt;base64(密文)&gt;.&lt;mac 32 hex&gt;"
+ * 密文串  = "1.&lt;iv 16 hex&gt;.&lt;base64(密文)&gt;.&lt;mac 32 hex&gt;"（明文）
+ *          "2.&lt;iv 16 hex&gt;.&lt;base64(密文)&gt;.&lt;mac 32 hex&gt;"（明文经 gzip 压缩）
  * 密钥流  = SHA-256(encKey + "|" + iv + "|" + 序号) 的 32 字节
  * mac     = SHA-256(macKey + "|" + iv + "|" + base64(密文)) 前 32 位
  * </pre>
+ *
+ * <p>云端 HTTP 访问服务的请求体上限只有 100KB，抽卡记录多了以后明文会超过它，
+ * 因此大备份先 gzip 再加密；版本号 2 表示接收方需要先解压。</p>
  */
 public final class CloudCrypto {
 
@@ -60,19 +64,27 @@ public final class CloudCrypto {
     }
 
     public static String encrypt(String plainText, String code) {
+        return encrypt(plainText, code, false);
+    }
+
+    /**
+     * @param compress 明文先 gzip 再加密（版本号 2），用于超过云端请求体上限的大备份
+     */
+    public static String encrypt(String plainText, String code, boolean compress) {
         String key = normalize(code);
         String encKey = sha256Hex(PREFIX + key + "|enc");
         String macKey = sha256Hex(PREFIX + key + "|mac");
         String iv = randomHex(8);
-        String cipher = Base64.getEncoder().encodeToString(
-                xorStream(plainText.getBytes(StandardCharsets.UTF_8), encKey, iv));
+        byte[] plainBytes = plainText.getBytes(StandardCharsets.UTF_8);
+        byte[] body = compress ? gzip(plainBytes) : plainBytes;
+        String cipher = Base64.getEncoder().encodeToString(xorStream(body, encKey, iv));
         String tag = sha256Hex(macKey + "|" + iv + "|" + cipher).substring(0, 32);
-        return "1." + iv + "." + cipher + "." + tag;
+        return (compress ? "2." : "1.") + iv + "." + cipher + "." + tag;
     }
 
     public static String decrypt(String blob, String code) {
         String[] parts = blob == null ? new String[0] : blob.split("\\.");
-        if (parts.length != 4 || !"1".equals(parts[0])) {
+        if (parts.length != 4 || (!"1".equals(parts[0]) && !"2".equals(parts[0]))) {
             throw new BusinessException("云端数据格式不正确");
         }
         String key = normalize(code);
@@ -88,7 +100,38 @@ public final class CloudCrypto {
         } catch (IllegalArgumentException e) {
             throw new BusinessException("云端数据格式不正确");
         }
-        return new String(xorStream(cipher, encKey, parts[1]), StandardCharsets.UTF_8);
+        byte[] plain = xorStream(cipher, encKey, parts[1]);
+        if ("2".equals(parts[0])) {
+            plain = gunzip(plain);
+        }
+        return new String(plain, StandardCharsets.UTF_8);
+    }
+
+    /* ---------------- gzip ---------------- */
+
+    private static byte[] gzip(byte[] input) {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream(input.length / 3 + 64);
+        try (java.util.zip.GZIPOutputStream gzip = new java.util.zip.GZIPOutputStream(out)) {
+            gzip.write(input);
+        } catch (java.io.IOException e) {
+            throw new BusinessException(500, "同步数据压缩失败");
+        }
+        return out.toByteArray();
+    }
+
+    private static byte[] gunzip(byte[] input) {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream(input.length * 4);
+        try (java.util.zip.GZIPInputStream gzip =
+                     new java.util.zip.GZIPInputStream(new java.io.ByteArrayInputStream(input))) {
+            byte[] buffer = new byte[8192];
+            int read;
+            while ((read = gzip.read(buffer)) > 0) {
+                out.write(buffer, 0, read);
+            }
+        } catch (java.io.IOException e) {
+            throw new BusinessException("云端数据解压失败，请升级到最新版本后重试");
+        }
+        return out.toByteArray();
     }
 
     /* ---------------- 内部实现 ---------------- */

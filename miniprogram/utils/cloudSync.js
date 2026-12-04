@@ -6,7 +6,8 @@
  *   id       = SHA-256("southair-sync-v1|" + code + "|id") 前 32 位
  *   encKey   = SHA-256("southair-sync-v1|" + code + "|enc")
  *   macKey   = SHA-256("southair-sync-v1|" + code + "|mac")
- *   密文串    = "1.<iv 16 hex>.<base64(密文)>.<mac 32 hex>"
+ *   密文串    = "1.<iv 16 hex>.<base64(密文)>.<mac 32 hex>"（明文）
+ *             = "2.<iv 16 hex>.<base64(密文)>.<mac 32 hex>"（明文先 gzip，再加密）
  *   密钥流    = SHA-256(encKey + "|" + iv + "|" + 序号) 的 32 字节
  *   mac      = SHA-256(macKey + "|" + iv + "|" + base64(密文)) 前 32 位
  *
@@ -15,6 +16,8 @@
 
 var checksum = require('./checksum');
 var store = require('./store');
+// 电脑端大数据会先 gzip 再加密（版本 2），这里只用到解压
+var pako = require('./pako_inflate.min.js');
 
 var CODE_KEY = 'sg_sync_code';
 var META_KEY = 'sg_sync_meta';
@@ -198,7 +201,7 @@ function encryptText(plainText, code) {
 
 function decryptText(blob, code) {
   var parts = String(blob || '').split('.');
-  if (parts.length !== 4 || parts[0] !== '1') {
+  if (parts.length !== 4 || (parts[0] !== '1' && parts[0] !== '2')) {
     throw new Error('云端数据格式不正确');
   }
   var keys = deriveKeys(code);
@@ -206,7 +209,16 @@ function decryptText(blob, code) {
   if (expected !== parts[3]) {
     throw new Error('同步码不匹配或云端数据已损坏');
   }
-  return utf8Decode(xorStream(base64ToBytes(parts[2]), keys.enc, parts[1]));
+  var bytes = xorStream(base64ToBytes(parts[2]), keys.enc, parts[1]);
+  if (parts[0] === '2') {
+    // 电脑端大备份是 gzip 后再加密的，先解压再按 UTF-8 还原
+    try {
+      bytes = pako.inflate(new Uint8Array(bytes));
+    } catch (e) {
+      throw new Error('云端数据解压失败，请升级小程序后重试');
+    }
+  }
+  return utf8Decode(bytes);
 }
 
 /* ---------------- 本地设置 ---------------- */
