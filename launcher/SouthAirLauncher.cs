@@ -1458,12 +1458,12 @@ namespace SouthAirLauncher
             }
             try
             {
-                if (coreEnvironment == null)
-                {
-                    string userData = Path.Combine(dataDir, "webview2");
-                    Directory.CreateDirectory(userData);
-                    coreEnvironment = await CoreWebView2Environment.CreateAsync(null, userData, null);
-                }
+                // 每次都用全新的临时配置目录：不复用登录态，保证每次都要重新登录
+                string loginData = Path.Combine(Path.GetTempPath(),
+                    "southair-mihoyo-login-" + Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(loginData);
+                CoreWebView2Environment loginEnvironment =
+                    await CoreWebView2Environment.CreateAsync(null, loginData, null);
 
                 Form form = new Form();
                 form.Text = "米游社登录 · 南空提瓦特小助手";
@@ -1474,7 +1474,12 @@ namespace SouthAirLauncher
                 form.BackColor = UiColors.Bg;
                 form.Font = new Font("Microsoft YaHei UI", 9f);
                 form.Size = new Size((int)Math.Round(560 * uiScale), (int)Math.Round(780 * uiScale));
-                form.FormClosed += delegate { mihoyoLoginForm = null; };
+                form.FormClosed += delegate
+                {
+                    mihoyoLoginForm = null;
+                    // 关闭后删除临时配置目录，下一次打开仍是未登录状态
+                    DeleteDirectoryLater(loginData);
+                };
                 mihoyoLoginForm = form;
 
                 // 先加填充区域，再加底部条：后添加的控件先参与停靠，底部条才不会被盖住
@@ -1491,7 +1496,7 @@ namespace SouthAirLauncher
 
                 Label hint = new Label();
                 hint.Dock = DockStyle.Fill;
-                hint.Text = "请在页面里登录米游社（签到活动页），登录成功后会自动读取并关闭窗口。";
+                hint.Text = "每次打开都需重新登录（不保留登录状态）；登录成功会自动读取并关闭窗口。";
                 hint.ForeColor = UiColors.TextDim;
                 hint.TextAlign = ContentAlignment.MiddleLeft;
                 hint.Padding = new Padding((int)Math.Round(16 * uiScale), 0, 0, 0);
@@ -1507,7 +1512,7 @@ namespace SouthAirLauncher
                 read.Dock = DockStyle.Right;
                 bar.Controls.Add(read);
 
-                await view.EnsureCoreWebView2Async(coreEnvironment);
+                await view.EnsureCoreWebView2Async(loginEnvironment);
                 CoreWebView2 core = view.CoreWebView2;
                 core.Settings.AreDefaultContextMenusEnabled = false;
                 core.Settings.AreDevToolsEnabled = false;
@@ -1601,6 +1606,34 @@ namespace SouthAirLauncher
             {
                 mihoyoCookieReading = false;
             }
+        }
+
+        /** 关闭窗口后异步删除临时配置目录：浏览器进程退出需要一点时间，失败就重试几次 */
+        private static void DeleteDirectoryLater(string dir)
+        {
+            if (string.IsNullOrEmpty(dir))
+            {
+                return;
+            }
+            Task.Run(new Action(delegate
+            {
+                for (int i = 0; i < 10; i++)
+                {
+                    try
+                    {
+                        if (!Directory.Exists(dir))
+                        {
+                            return;
+                        }
+                        Directory.Delete(dir, true);
+                        return;
+                    }
+                    catch
+                    {
+                        Thread.Sleep(500);
+                    }
+                }
+            }));
         }
 
         private static string EscapeJsonText(string text)
