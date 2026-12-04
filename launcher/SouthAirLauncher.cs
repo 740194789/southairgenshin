@@ -1473,7 +1473,8 @@ namespace SouthAirLauncher
                 form.ShowInTaskbar = false;
                 form.BackColor = UiColors.Bg;
                 form.Font = new Font("Microsoft YaHei UI", 9f);
-                form.Size = new Size((int)Math.Round(560 * uiScale), (int)Math.Round(780 * uiScale));
+                // 手机版页面会按横竖屏提示「把设备转过来」，这里直接用横屏窗口，PC 上不需要旋转
+                form.Size = new Size((int)Math.Round(1000 * uiScale), (int)Math.Round(660 * uiScale));
                 form.FormClosed += delegate
                 {
                     mihoyoLoginForm = null;
@@ -1539,8 +1540,8 @@ namespace SouthAirLauncher
                         popup.MinimizeBox = false;
                         popup.MaximizeBox = false;
                         popup.BackColor = Color.White;
-                        popup.Size = new Size((int)Math.Round(480 * uiScale),
-                            (int)Math.Round(720 * uiScale));
+                        popup.Size = new Size((int)Math.Round(900 * uiScale),
+                            (int)Math.Round(620 * uiScale));
 
                         WebView2 popupView = new WebView2();
                         popupView.Dock = DockStyle.Fill;
