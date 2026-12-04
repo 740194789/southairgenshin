@@ -27,6 +27,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 米游社国服接口客户端：实时便笺 + 每日签到。
@@ -39,7 +40,12 @@ public class MihoyoApiClient {
 
     private static final String WEB_REFERER = "https://webstatic.mihoyo.com/";
     private static final String SIGN_REFERER = "https://webstatic.mihoyo.com/bbs/event/signin-ys/index.html";
+    private static final String DEVICE_FP_URL = "https://public-data-api.mihoyo.com/device-fp/api/getFp";
+    private static final String CARD_API = "/game_record/app/card/wapi";
+    private static final String DAILY_NOTE_PATH = "/game_record/app/genshin/api/dailyNote";
     private static final SecureRandom RANDOM = new SecureRandom();
+
+    private final Map<String, String> deviceFpCache = new ConcurrentHashMap<>();
 
     private final MihoyoProperties properties;
     private final ObjectMapper objectMapper;
@@ -58,14 +64,58 @@ public class MihoyoApiClient {
      * 获取实时便笺原始数据（data 节点）。
      */
     public JsonNode dailyNote(String game, String uid, String server, String cookie) {
+        return dailyNote(game, uid, server, cookie, null);
+    }
+
+    /**
+     * 获取实时便笺；challenge 为通过人机验证后拿到的 x-rpc-challenge 令牌。
+     */
+    public JsonNode dailyNote(String game, String uid, String server, String cookie, String challenge) {
         String query = "server=" + server + "&role_id=" + uid;
         String path = GameType.isStarRail(game)
                 ? "/game_record/app/hkrpg/api/note"
                 : "/game_record/app/genshin/api/dailyNote";
         String url = properties.getRecordBase() + path + "?" + query;
-        JsonNode root = exchange(HttpMethod.GET, url, query, null, cookie, game, WEB_REFERER);
+        JsonNode root = exchange(HttpMethod.GET, url, query, null, cookie, game, WEB_REFERER, challenge, false);
         ensureOk(root);
         return root.path("data");
+    }
+
+    /**
+     * 申请人机验证参数：返回极验的 gt 与 challenge。
+     */
+    public Map<String, String> createVerification(String cookie) {
+        String query = "is_high=true";
+        String url = properties.getRecordBase() + CARD_API + "/createVerification?" + query;
+        JsonNode root = exchange(HttpMethod.GET, url, query, null, cookie,
+                GameType.GENSHIN, WEB_REFERER, null, true);
+        ensureOk(root);
+        JsonNode data = root.path("data");
+        Map<String, String> result = new LinkedHashMap<>();
+        result.put("gt", data.path("gt").asText(""));
+        result.put("challenge", data.path("challenge").asText(""));
+        return result;
+    }
+
+    /**
+     * 提交极验结果，返回后续请求要带的 x-rpc-challenge。
+     */
+    public String verifyVerification(String cookie, String challenge, String validate, String seccode) {
+        ObjectNode body = objectMapper.createObjectNode();
+        body.put("geetest_challenge", challenge);
+        body.put("geetest_validate", validate);
+        body.put("geetest_seccode", seccode);
+        String json;
+        try {
+            json = objectMapper.writeValueAsString(body);
+        } catch (Exception e) {
+            throw new BusinessException(500, "生成验证请求失败");
+        }
+        String url = properties.getRecordBase() + CARD_API + "/verifyVerification";
+        JsonNode root = exchange(HttpMethod.POST, url, "", json, cookie,
+                GameType.GENSHIN, WEB_REFERER, null, true);
+        ensureOk(root);
+        return root.path("data").path("challenge").asText("");
     }
 
     /**
@@ -331,6 +381,12 @@ public class MihoyoApiClient {
 
     private JsonNode exchange(HttpMethod method, String url, String query, String body,
                               String cookie, String game, String referer) {
+        return exchange(method, url, query, body, cookie, game, referer, null, false);
+    }
+
+    private JsonNode exchange(HttpMethod method, String url, String query, String body,
+                              String cookie, String game, String referer,
+                              String challenge, boolean verification) {
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
         headers.setAccept(Collections.singletonList(MediaType.APPLICATION_JSON));
@@ -343,11 +399,20 @@ public class MihoyoApiClient {
         headers.set("x-rpc-client_type", String.valueOf(properties.getClientType()));
         // 设备 ID 必须稳定：每次请求都换 UUID 会被米游社判定为异常环境（5003）
         headers.set("x-rpc-device_id", deviceId(cookie));
-        String deviceFp = cookieValue(cookie, "DEVICEFP");
+        String deviceFp = deviceFp(cookie);
         if (!deviceFp.isEmpty()) {
             headers.set("x-rpc-device_fp", deviceFp);
+            headers.set("x-rpc-device_name", "PC");
+            headers.set("x-rpc-sys_version", "13");
         }
-        headers.set("x-rpc-channel", "miyoushe");
+        headers.set("x-rpc-channel", "miyousheluodi");
+        if (verification) {
+            headers.set("x-rpc-challenge_game", "2");
+            headers.set("x-rpc-challenge_path", DAILY_NOTE_PATH);
+        }
+        if (challenge != null && !challenge.isEmpty()) {
+            headers.set("x-rpc-challenge", challenge);
+        }
         if (body != null && url.contains("/event/luna/sign")) {
             headers.set("x-rpc-signgame", GameType.isStarRail(game) ? "hkrpg" : "genshin");
         }
@@ -444,6 +509,119 @@ public class MihoyoApiClient {
             }
         }
         return "";
+    }
+
+    /** 设备指纹：优先用 Cookie 里现成的 DEVICEFP，否则调官方 getFp 生成并缓存 */
+    private String deviceFp(String cookie) {
+        String existing = cookieValue(cookie, "DEVICEFP");
+        if (!existing.isEmpty()) {
+            return existing;
+        }
+        String account = cookieValue(cookie, "ltuid_v2");
+        if (account.isEmpty()) {
+            account = cookieValue(cookie, "ltuid");
+        }
+        if (account.isEmpty()) {
+            account = cookieValue(cookie, "account_id");
+        }
+        if (account.isEmpty()) {
+            account = cookieValue(cookie, "stuid");
+        }
+        String key = account.isEmpty() ? deviceId(cookie) : account;
+        String cached = deviceFpCache.get(key);
+        if (cached != null) {
+            return cached;
+        }
+        String fetched = requestDeviceFp(deviceId(cookie));
+        deviceFpCache.put(key, fetched == null ? "" : fetched);
+        return fetched == null ? "" : fetched;
+    }
+
+    /** 调官方 getFp 换取 device_fp，失败返回 null（不影响主流程） */
+    private String requestDeviceFp(String bbsDeviceId) {
+        ObjectNode body = objectMapper.createObjectNode();
+        body.put("device_id", randomHex(16));
+        body.put("seed_id", UUID.randomUUID().toString());
+        body.put("seed_time", String.valueOf(System.currentTimeMillis()));
+        body.put("platform", "2");
+        body.put("device_fp", randomHex(13));
+        body.put("app_name", "bbs_cn");
+        body.put("bbs_device_id", bbsDeviceId);
+        try {
+            body.put("ext_fields", objectMapper.writeValueAsString(androidExtFields()));
+        } catch (Exception e) {
+            return null;
+        }
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        headers.setAccept(Collections.singletonList(MediaType.APPLICATION_JSON));
+        try {
+            ResponseEntity<String> response = restTemplate.exchange(DEVICE_FP_URL,
+                    HttpMethod.POST, new HttpEntity<>(body.toString(), headers), String.class);
+            JsonNode root = tryParse(response.getBody());
+            if (root == null) {
+                return null;
+            }
+            String fp = root.path("data").path("device_fp").asText("");
+            return fp.isEmpty() ? null : fp;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static String randomHex(int length) {
+        StringBuilder sb = new StringBuilder(length);
+        for (int i = 0; i < length; i++) {
+            sb.append(Character.forDigit(RANDOM.nextInt(16), 16));
+        }
+        return sb.toString();
+    }
+
+    /** 模拟一台常见安卓手机的设备参数，供 getFp 生成指纹 */
+    private ObjectNode androidExtFields() {
+        ObjectNode ext = objectMapper.createObjectNode();
+        ext.put("proxyStatus", 0);
+        ext.put("isRoot", 0);
+        ext.put("romCapacity", "512");
+        ext.put("deviceName", "2211133C");
+        ext.put("productName", "fuxi");
+        ext.put("romRemain", "512");
+        ext.put("screenSize", "1440x3200");
+        ext.put("isTablet", 0);
+        ext.put("model", "2211133C");
+        ext.put("brand", "XiaoMi");
+        ext.put("hardware", "qcom");
+        ext.put("deviceType", "2211133C");
+        ext.put("devId", "REL");
+        ext.put("serialNumber", "unknown");
+        ext.put("sdCapacity", 512215);
+        ext.put("buildTime", "1693626947000");
+        ext.put("buildUser", "android-build");
+        ext.put("simState", 5);
+        ext.put("ramRemain", "239814");
+        ext.put("appUpdateTimeDiff", 1702604034482L);
+        ext.put("deviceInfo",
+                "XiaoMi/fuxi/2211133C:13/SKQ1.221119.001/T.118e6c7-5aa23-73911:user/release-keys");
+        ext.put("buildType", "user");
+        ext.put("sdkVersion", "33");
+        ext.put("isMockLocation", 0);
+        ext.put("cpuType", "arm64-v8a");
+        ext.put("ringMode", 2);
+        ext.put("chargeStatus", 1);
+        ext.put("manufacturer", "XiaoMi");
+        ext.put("emulatorStatus", 0);
+        ext.put("osVersion", "13");
+        ext.put("accelerometer", "1.4883357x7.1712894x6.2847486");
+        ext.put("buildTags", "release-keys");
+        ext.put("packageName", "com.mihoyo.hyperion");
+        ext.put("networkType", "WiFi");
+        ext.put("ramCapacity", "469679");
+        ext.put("display", "fuxi_13.1.0.181(CN01)");
+        ext.put("appInstallTimeDiff", 1688455751496L);
+        ext.put("packageVersion", "2.95.1");
+        ext.put("batteryStatus", 100);
+        ext.put("board", "taro");
+        return ext;
     }
 
     /** 设备 ID：优先沿用 Cookie 里的 _MHYUUID，否则按账号生成固定 UUID */

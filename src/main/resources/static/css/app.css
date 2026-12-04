@@ -2973,6 +2973,33 @@ body.game-starrail {
     padding: 0 20px 18px;
 }
 
+/* 米游社人机验证 */
+.verify-modal {
+    max-width: 380px;
+}
+
+.verify-body {
+    grid-template-columns: 1fr;
+    justify-items: center;
+    gap: 10px;
+    padding: 16px 20px 4px;
+}
+
+.geetest-box {
+    width: 100%;
+    min-height: 44px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--muted);
+    font-size: 12.5px;
+    text-align: center;
+}
+
+.verify-modal .modal-foot {
+    padding: 0 20px 18px;
+}
+
 .ai-examples {
     grid-column: 1 / -1;
     display: flex;

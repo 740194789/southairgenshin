@@ -67,7 +67,7 @@ app:
     record-base: https://api-takumi-record.mihoyo.com
     sign-base: https://api-takumi.mihoyo.com
     salt: xV8v4Qu54lUKrEYFZkJhB8cuOh9Asafs
-    app-version: 2.11.0
+    app-version: 2.95.1
     client-type: 5
     # 签到活动 ID 可能随版本变化，可用环境变量覆盖
     genshin-act-id: ${SA_MIHOYO_GENSHIN_ACT_ID:e202311201442471}

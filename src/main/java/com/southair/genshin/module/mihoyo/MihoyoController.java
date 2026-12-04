@@ -47,6 +47,22 @@ public class MihoyoController {
         return R.ok(qrLoginService.status(ticket));
     }
 
+    /** 申请米游社人机验证参数（极验 gt / challenge） */
+    @GetMapping("/verification")
+    public R<java.util.Map<String, String>> verification(
+            @RequestParam(defaultValue = "genshin") String game) {
+        return R.ok(mihoyoService.verification(UserContext.require(), game));
+    }
+
+    /** 提交极验滑动验证结果，成功后便笺接口会带上 x-rpc-challenge */
+    @PostMapping("/verification")
+    public R<Void> verify(@RequestBody java.util.Map<String, String> body,
+                          @RequestParam(defaultValue = "genshin") String game) {
+        mihoyoService.verify(UserContext.require(), game,
+                body.get("challenge"), body.get("validate"), body.get("seccode"));
+        return R.ok();
+    }
+
     @GetMapping("/binding")
     public R<MihoyoBindingVO> binding(@RequestParam(defaultValue = "genshin") String game) {
         return R.ok(mihoyoService.binding(UserContext.require(), game));

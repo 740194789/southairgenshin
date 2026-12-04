@@ -8370,6 +8370,7 @@
             + '<textarea id="mihoyo-cookie" placeholder="留空表示沿用已保存的 Cookie；请粘贴包含 ltuid 与 ltoken 的完整 Cookie"></textarea></label>'
             + '<div class="panel-actions">'
             + '<button class="btn btn-outline" id="mihoyo-qr-login" type="button">扫码登录</button>'
+            + '<button class="btn btn-outline" id="mihoyo-verify" type="button">人机验证</button>'
             + '<button class="btn btn-primary" id="mihoyo-save" type="button">保存并验证</button>'
             + '<button class="btn btn-outline" id="mihoyo-checkin" type="button">立即签到</button>'
             + '<button class="btn btn-outline" id="mihoyo-unbind" type="button">解绑</button>'
@@ -8575,6 +8576,10 @@
         if (qrBtn) {
             qrBtn.addEventListener('click', openMihoyoQrLogin);
         }
+        var verifyBtn = $('#mihoyo-verify');
+        if (verifyBtn) {
+            verifyBtn.addEventListener('click', openMihoyoVerify);
+        }
 
         save.addEventListener('click', function () {
             var uid = ($('#mihoyo-uid').value || '').trim();
@@ -8609,6 +8614,9 @@
                 toast('绑定成功，已能读取实时便笺');
             }).catch(function (err) {
                 toast(err.message || '绑定失败', 'error');
+                if (err && [5003, 1034, 10035, 10041].indexOf(err.code) >= 0) {
+                    openMihoyoVerify();
+                }
             }).then(function () {
                 save.disabled = false;
             });
@@ -8828,6 +8836,143 @@
         $('.modal-cancel', mask).addEventListener('click', close);
         refreshBtn.addEventListener('click', load);
         load();
+    }
+
+    /* 人机验证：米游社返回 5003 时，用极验组件完成滑动验证，再带 x-rpc-challenge 重试 */
+    var geetestLoading = null;
+
+    function loadGeetest() {
+        if (window.initGeetest) {
+            return Promise.resolve();
+        }
+        if (geetestLoading) {
+            return geetestLoading;
+        }
+        geetestLoading = new Promise(function (resolve, reject) {
+            var script = document.createElement('script');
+            script.src = 'https://static.geetest.com/static/js/gt.0.5.2.js';
+            script.onload = function () {
+                if (window.initGeetest) {
+                    resolve();
+                } else {
+                    geetestLoading = null;
+                    reject(new Error('极验组件加载失败'));
+                }
+            };
+            script.onerror = function () {
+                geetestLoading = null;
+                reject(new Error('无法加载极验组件，请检查网络后重试'));
+            };
+            document.head.appendChild(script);
+        });
+        return geetestLoading;
+    }
+
+    function openMihoyoVerify() {
+        if (!state.profileUid) {
+            toast('请先在顶部添加或切换 UID 档案', 'error');
+            return;
+        }
+        var mask = document.createElement('div');
+        mask.className = 'modal-mask';
+        mask.innerHTML = '<div class="modal verify-modal">'
+            + '<header><h3>米游社人机验证</h3>'
+            + '<button class="modal-close" type="button" aria-label="关闭">×</button></header>'
+            + '<p class="modal-hint">按提示完成滑动验证。通过后小助手会带着验证凭证重新读取便笺，'
+            + '一段时间内无需重复验证。</p>'
+            + '<div class="modal-body verify-body">'
+            + '<div id="geetest-div" class="geetest-box">正在加载验证组件…</div>'
+            + '<p class="qr-status" id="verify-status">正在向米游社申请验证…</p>'
+            + '</div>'
+            + '<footer class="modal-foot">'
+            + '<button type="button" class="btn btn-text modal-cancel">取消</button>'
+            + '</footer></div>';
+        document.body.appendChild(mask);
+        document.body.style.overflow = 'hidden';
+
+        var box = $('#geetest-div', mask);
+        var statusEl = $('#verify-status', mask);
+        var closed = false;
+
+        function setStatus(text) {
+            statusEl.textContent = text;
+        }
+
+        function close() {
+            closed = true;
+            mask.remove();
+            document.body.style.overflow = '';
+        }
+
+        function submit(result) {
+            setStatus('验证通过，正在提交…');
+            api('/api/mihoyo/verification', {
+                method: 'POST',
+                body: {
+                    challenge: result.geetest_challenge,
+                    validate: result.geetest_validate,
+                    seccode: result.geetest_seccode
+                }
+            }).then(function () {
+                close();
+                toast('人机验证完成，正在重新读取米游社数据');
+                var save = $('#mihoyo-save');
+                if (save) {
+                    save.click();
+                }
+                if (state.view === 'resource') {
+                    switchView('resource');
+                } else if (state.view !== 'settings') {
+                    switchView(state.view);
+                }
+            }).catch(function (err) {
+                setStatus('提交失败：' + (err.message || '请重试'));
+            });
+        }
+
+        api('/api/mihoyo/verification').then(function (data) {
+            if (closed) {
+                return;
+            }
+            if (!data || !data.gt || !data.challenge) {
+                throw new Error('米游社没有返回验证参数');
+            }
+            setStatus('请完成滑动验证');
+            return loadGeetest().then(function () {
+                if (closed) {
+                    return;
+                }
+                box.innerHTML = '';
+                window.initGeetest({
+                    protocol: 'https://',
+                    gt: data.gt,
+                    challenge: data.challenge,
+                    new_captcha: true,
+                    product: 'bind',
+                    api_server: 'api.geetest.com',
+                    width: '100%'
+                }, function (captcha) {
+                    captcha.onReady(function () {
+                        captcha.verify();
+                    });
+                    captcha.onSuccess(function () {
+                        submit(captcha.getValidate() || {});
+                    });
+                    captcha.onError(function () {
+                        setStatus('验证组件出错，请关闭后重试');
+                    });
+                });
+            });
+        }).catch(function (err) {
+            if (closed) {
+                return;
+            }
+            box.textContent = '无法开始验证';
+            setStatus((err && err.message) || '申请验证失败，请稍后重试');
+        });
+
+        $('.modal-close', mask).addEventListener('click', close);
+        $('.modal-cancel', mask).addEventListener('click', close);
     }
 
     function loadMihoyoBinding() {

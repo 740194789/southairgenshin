@@ -44,6 +44,8 @@ public class MihoyoService {
     private final ProfileService profileService;
     private final Map<String, CachedNote> noteCache = new ConcurrentHashMap<>();
     private final Map<String, CachedJson> recordCache = new ConcurrentHashMap<>();
+    /** 人机验证通过后的 x-rpc-challenge，按用户 + 游戏缓存 */
+    private final Map<String, String> challengeCache = new ConcurrentHashMap<>();
 
     public MihoyoService(MihoyoBindingRepository repository, MihoyoApiClient apiClient,
                          MihoyoAuthCipher cipher, ProfileService profileService) {
@@ -102,7 +104,7 @@ public class MihoyoService {
 
         // 能成功读取便笺才保存，避免存下一份无效凭证
         try {
-            apiClient.dailyNote(type, uid, server, cookie);
+            apiClient.dailyNote(type, uid, server, cookie, challengeOf(userId, type));
         } catch (MihoyoApiException e) {
             throw friendly(e);
         }
@@ -127,6 +129,7 @@ public class MihoyoService {
         String type = GameType.normalize(game);
         repository.findByUserIdAndGame(userId, type).ifPresent(repository::delete);
         noteCache.remove(cacheKey(userId, type));
+        challengeCache.remove(cacheKey(userId, type));
         clearRecordCache(userId, type);
     }
 
@@ -137,6 +140,53 @@ public class MihoyoService {
         binding.setAutoCheckIn(enabled);
         repository.save(binding);
         return toBindingVO(binding, type);
+    }
+
+    /* ---------------- 人机验证 ---------------- */
+
+    /** 申请人机验证参数，前端用极验组件完成滑动验证 */
+    public Map<String, String> verification(Long userId, String game) {
+        String type = GameType.normalize(game);
+        MihoyoBinding binding = requireBinding(userId, type);
+        try {
+            Map<String, String> result = apiClient.createVerification(
+                    cipher.decrypt(binding.getCookieCipher()));
+            if (result.get("gt") == null || result.get("gt").isEmpty()
+                    || result.get("challenge") == null || result.get("challenge").isEmpty()) {
+                throw new BusinessException("米游社没有返回验证参数，请稍后重试");
+            }
+            return result;
+        } catch (MihoyoApiException e) {
+            throw friendly(e);
+        }
+    }
+
+    /** 提交极验结果，成功后缓存 x-rpc-challenge 供便笺接口复用 */
+    public void verify(Long userId, String game, String challenge, String validate, String seccode) {
+        String type = GameType.normalize(game);
+        MihoyoBinding binding = requireBinding(userId, type);
+        if (challenge == null || challenge.trim().isEmpty()
+                || validate == null || validate.trim().isEmpty()) {
+            throw new BusinessException("验证参数不完整，请重新完成人机验证");
+        }
+        String seccodeValue = seccode == null || seccode.trim().isEmpty()
+                ? validate.trim() + "|jordan" : seccode.trim();
+        String token;
+        try {
+            token = apiClient.verifyVerification(cipher.decrypt(binding.getCookieCipher()),
+                    challenge.trim(), validate.trim(), seccodeValue);
+        } catch (MihoyoApiException e) {
+            throw friendly(e);
+        }
+        if (token == null || token.isEmpty()) {
+            throw new BusinessException("米游社没有返回验证结果，请重试");
+        }
+        challengeCache.put(cacheKey(userId, type), token);
+        noteCache.remove(cacheKey(userId, type));
+    }
+
+    private String challengeOf(Long userId, String game) {
+        return challengeCache.get(cacheKey(userId, game));
     }
 
     /* ---------------- 实时便笺 ---------------- */
@@ -161,7 +211,8 @@ public class MihoyoService {
         String cookie = cipher.decrypt(binding.getCookieCipher());
         JsonNode data;
         try {
-            data = apiClient.dailyNote(type, binding.getUid(), binding.getServer(), cookie);
+            data = apiClient.dailyNote(type, binding.getUid(), binding.getServer(), cookie,
+                    challengeOf(userId, type));
         } catch (MihoyoApiException e) {
             throw friendly(e);
         }
@@ -586,8 +637,8 @@ public class MihoyoService {
             return new BusinessException("米游社 Cookie 已失效，请在设置中重新获取并绑定");
         }
         if (code == 5003 || code == 10035 || code == 10041 || code == 1034) {
-            return new BusinessException("米游社风控要求人机验证（错误码 " + code + "）："
-                    + "请用手机打开米游社 App → 我的 → 原神战绩，等页面加载出数据后再回来重试");
+            return new BusinessException(code, "米游社要求人机验证（错误码 " + code
+                    + "）：请点设置页「人机验证」完成滑动验证，完成后会自动重试");
         }
         if (code == 10102) {
             return new BusinessException("这个账号今天已经签到过了");
