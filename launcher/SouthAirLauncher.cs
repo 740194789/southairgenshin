@@ -1496,7 +1496,7 @@ namespace SouthAirLauncher
 
                 Label hint = new Label();
                 hint.Dock = DockStyle.Fill;
-                hint.Text = "每次打开都需重新登录（不保留登录状态）；登录成功会自动读取并关闭窗口。";
+                hint.Text = "每次都需重新登录；点页面里的「登录」会在小窗口里完成，登录成功会自动读取并关闭。";
                 hint.ForeColor = UiColors.TextDim;
                 hint.TextAlign = ContentAlignment.MiddleLeft;
                 hint.Padding = new Padding((int)Math.Round(16 * uiScale), 0, 0, 0);
@@ -1523,6 +1523,44 @@ namespace SouthAirLauncher
 
                 read.Click += delegate { ReadMihoyoCookie(core, form); };
                 core.NavigationCompleted += delegate { ReadMihoyoCookie(core, form); };
+
+                // 签到页的「登录」是弹出小窗口，WebView2 默认会拦截；这里自己开一个共用配置的弹窗
+                core.NewWindowRequested += async (sender2, args) =>
+                {
+                    args.Handled = true;
+                    CoreWebView2Deferral deferral = args.GetDeferral();
+                    try
+                    {
+                        Form popup = new Form();
+                        popup.Text = "米游社登录";
+                        popup.StartPosition = FormStartPosition.CenterParent;
+                        popup.ShowInTaskbar = false;
+                        popup.MinimizeBox = false;
+                        popup.MaximizeBox = false;
+                        popup.BackColor = Color.White;
+                        popup.Size = new Size((int)Math.Round(480 * uiScale),
+                            (int)Math.Round(720 * uiScale));
+
+                        WebView2 popupView = new WebView2();
+                        popupView.Dock = DockStyle.Fill;
+                        popup.Controls.Add(popupView);
+                        popup.Show(form);
+
+                        await popupView.EnsureCoreWebView2Async(loginEnvironment);
+                        CoreWebView2 popupCore = popupView.CoreWebView2;
+                        popupCore.Settings.UserAgent = core.Settings.UserAgent;
+                        popupCore.WindowCloseRequested += delegate { popup.Close(); };
+                        args.NewWindow = popupCore;
+                    }
+                    catch (Exception ex)
+                    {
+                        AppendLog("打开米游社登录弹窗失败：" + ex.Message);
+                    }
+                    finally
+                    {
+                        deferral.Complete();
+                    }
+                };
 
                 // 登录多在弹层里完成，不会触发页面跳转，这里每 2 秒轮询一次
                 System.Windows.Forms.Timer poll = new System.Windows.Forms.Timer();
