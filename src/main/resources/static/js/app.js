@@ -8357,9 +8357,7 @@
             + '<h3>米游社绑定<span class="pool-tag" id="mihoyo-bound-tag">读取中</span></h3>'
             + '<p class="panel-desc">绑定米游社 Cookie 后可查看原粹树脂、每日委托、洞天宝钱与参量质变仪，'
             + '并支持程序运行期间每天自动签到。Cookie 只保存在本机并加密存储，不会上传云端，请勿分享给他人。'
-            + (isDesktopApp()
-                ? '桌面端点「在小助手中登录」会打开米游社登录窗口，登录完成后自动填入 Cookie 并验证。'
-                : '网页版请手动粘贴 Cookie。') + '</p>'
+            + '点「扫码登录」用米游社 App 扫码，确认后会自动填入 Cookie 并验证；也可以手动粘贴。' + '</p>'
             + '<div class="profile-fields">'
             + '<label class="field"><span>游戏 UID</span>'
             + '<input id="mihoyo-uid" type="text" inputmode="numeric" maxlength="10"'
@@ -8371,9 +8369,7 @@
             + '<label class="field"><span>米游社 Cookie</span>'
             + '<textarea id="mihoyo-cookie" placeholder="留空表示沿用已保存的 Cookie；请粘贴包含 ltuid 与 ltoken 的完整 Cookie"></textarea></label>'
             + '<div class="panel-actions">'
-            + (isDesktopApp()
-                ? '<button class="btn btn-outline" id="mihoyo-login" type="button">在小助手中登录</button>'
-                : '')
+            + '<button class="btn btn-outline" id="mihoyo-qr-login" type="button">扫码登录</button>'
             + '<button class="btn btn-primary" id="mihoyo-save" type="button">保存并验证</button>'
             + '<button class="btn btn-outline" id="mihoyo-checkin" type="button">立即签到</button>'
             + '<button class="btn btn-outline" id="mihoyo-unbind" type="button">解绑</button>'
@@ -8568,28 +8564,16 @@
         }
     }
 
-    /* 桌面端「在小助手中登录」按钮：登录结果回到设置页时恢复按钮状态 */
-    var mihoyoLoginButton = null;
-
+    /* 扫码登录：二维码由本机服务向米游社申请，页面只负责展示与轮询 */
     function bindMihoyoSettings() {
         var save = $('#mihoyo-save');
         if (!save) {
             return;
         }
 
-        var loginBtn = $('#mihoyo-login');
-        mihoyoLoginButton = loginBtn || null;
-        if (loginBtn) {
-            loginBtn.addEventListener('click', function () {
-                if (!state.profileUid) {
-                    toast('请先在顶部添加或切换 UID 档案', 'error');
-                    return;
-                }
-                loginBtn.disabled = true;
-                loginBtn.textContent = '等待登录…';
-                window.chrome.webview.postMessage({ action: 'mihoyoLogin' });
-                toast('已打开米游社登录窗口，登录完成后会自动填入 Cookie');
-            });
+        var qrBtn = $('#mihoyo-qr-login');
+        if (qrBtn) {
+            qrBtn.addEventListener('click', openMihoyoQrLogin);
         }
 
         save.addEventListener('click', function () {
@@ -8677,17 +8661,17 @@
         loadMihoyoBinding();
     }
 
-    /** 内嵌登录窗口回传 Cookie：填入输入框并自动触发「保存并验证」 */
+    /** 启动器回传 Cookie（旧路径）：填入输入框并自动触发「保存并验证」 */
     function applyMihoyoLoginResult(message) {
-        if (mihoyoLoginButton) {
-            mihoyoLoginButton.disabled = false;
-            mihoyoLoginButton.textContent = '在小助手中登录';
-        }
         var cookie = message && message.cookie ? String(message.cookie) : '';
         if (!cookie) {
             toast((message && message.message) || '没有读取到米游社 Cookie，请重试', 'error');
             return;
         }
+        applyMihoyoCookie(cookie);
+    }
+
+    function applyMihoyoCookie(cookie) {
         if (state.view !== 'settings') {
             switchView('settings');
         }
@@ -8706,6 +8690,144 @@
         if (save) {
             save.click();
         }
+    }
+
+    /** 米游社 App 扫码登录：展示二维码并轮询状态，确认后自动填入 v1 票据 */
+    function openMihoyoQrLogin() {
+        if (!state.profileUid) {
+            toast('请先在顶部添加或切换 UID 档案', 'error');
+            return;
+        }
+        var mask = document.createElement('div');
+        mask.className = 'modal-mask';
+        mask.innerHTML = '<div class="modal qr-modal">'
+            + '<header><h3>米游社扫码登录</h3>'
+            + '<button class="modal-close" type="button" aria-label="关闭">×</button></header>'
+            + '<p class="modal-hint">打开米游社 App，用右上角「扫一扫」扫描下方二维码并确认登录；'
+            + '确认后会自动填入可用于便笺与战绩的 Cookie。</p>'
+            + '<div class="modal-body qr-body">'
+            + '<div class="qr-box" id="mihoyo-qr-box">正在生成…</div>'
+            + '<p class="qr-status" id="mihoyo-qr-status">正在向米游社申请二维码…</p>'
+            + '</div>'
+            + '<footer class="modal-foot">'
+            + '<button type="button" class="btn btn-text modal-cancel">取消</button>'
+            + '<button type="button" class="btn btn-outline" id="mihoyo-qr-refresh">刷新二维码</button>'
+            + '</footer></div>';
+        document.body.appendChild(mask);
+        document.body.style.overflow = 'hidden';
+
+        var box = $('#mihoyo-qr-box', mask);
+        var statusEl = $('#mihoyo-qr-status', mask);
+        var refreshBtn = $('#mihoyo-qr-refresh', mask);
+        var timer = null;
+        var ticket = null;
+        var round = 0;
+        var closed = false;
+
+        function close() {
+            closed = true;
+            if (timer) {
+                clearTimeout(timer);
+                timer = null;
+            }
+            mask.remove();
+            document.body.style.overflow = '';
+        }
+
+        function setStatus(text) {
+            statusEl.textContent = text;
+        }
+
+        function drawQr(url) {
+            box.innerHTML = '';
+            try {
+                var qr = window.qrcode(0, 'M');
+                qr.addData(url);
+                qr.make();
+                box.innerHTML = qr.createSvgTag({
+                    cellSize: 6, margin: 8, scalable: true, alt: '米游社登录二维码'
+                });
+            } catch (e) {
+                box.textContent = '二维码生成失败，请点「刷新二维码」重试';
+            }
+        }
+
+        function load() {
+            round += 1;
+            var current = round;
+            if (timer) {
+                clearTimeout(timer);
+                timer = null;
+            }
+            ticket = null;
+            box.textContent = '正在生成…';
+            setStatus('正在向米游社申请二维码…');
+            api('/api/mihoyo/qr-login').then(function (data) {
+                if (closed || current !== round) {
+                    return;
+                }
+                if (!data || !data.url || !data.ticket) {
+                    throw new Error('米游社没有返回二维码');
+                }
+                ticket = data.ticket;
+                drawQr(data.url);
+                setStatus('等待扫码…');
+                poll(current);
+            }).catch(function (err) {
+                if (closed || current !== round) {
+                    return;
+                }
+                box.textContent = '生成失败';
+                setStatus((err && err.message) || '生成二维码失败，请重试');
+            });
+        }
+
+        function poll(current) {
+            if (closed || current !== round || !ticket) {
+                return;
+            }
+            timer = setTimeout(function () {
+                timer = null;
+                api('/api/mihoyo/qr-login/status?ticket=' + encodeURIComponent(ticket))
+                    .then(function (data) {
+                        if (closed || current !== round) {
+                            return;
+                        }
+                        var status = (data && data.status) || '';
+                        if (status === 'Confirmed') {
+                            if (data && data.cookie) {
+                                close();
+                                applyMihoyoCookie(data.cookie);
+                                return;
+                            }
+                            box.textContent = '已确认';
+                            setStatus((data && data.message)
+                                || '登录成功但没拿到可用 Cookie，请改用手动粘贴');
+                            return;
+                        }
+                        if (status === 'Scanned') {
+                            setStatus('已扫码，请在手机上确认登录');
+                        } else if (status === 'Expired') {
+                            setStatus((data && data.message) || '二维码已失效，请点「刷新二维码」');
+                            return;
+                        } else {
+                            setStatus('等待扫码…');
+                        }
+                        poll(current);
+                    })
+                    .catch(function (err) {
+                        if (closed || current !== round) {
+                            return;
+                        }
+                        setStatus((err && err.message) || '查询扫码状态失败，请点「刷新二维码」重试');
+                    });
+            }, 2000);
+        }
+
+        $('.modal-close', mask).addEventListener('click', close);
+        $('.modal-cancel', mask).addEventListener('click', close);
+        refreshBtn.addEventListener('click', load);
+        load();
     }
 
     function loadMihoyoBinding() {

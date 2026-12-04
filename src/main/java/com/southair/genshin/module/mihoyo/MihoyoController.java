@@ -26,9 +26,25 @@ import javax.validation.Valid;
 public class MihoyoController {
 
     private final MihoyoService mihoyoService;
+    private final MihoyoQrLoginService qrLoginService;
 
-    public MihoyoController(MihoyoService mihoyoService) {
+    public MihoyoController(MihoyoService mihoyoService, MihoyoQrLoginService qrLoginService) {
         this.mihoyoService = mihoyoService;
+        this.qrLoginService = qrLoginService;
+    }
+
+    /** 生成米游社 App 扫码登录二维码 */
+    @GetMapping("/qr-login")
+    public R<java.util.Map<String, Object>> qrLogin() {
+        UserContext.require();
+        return R.ok(qrLoginService.create());
+    }
+
+    /** 查询扫码状态；确认后直接返回可用的 v1 票据 Cookie */
+    @GetMapping("/qr-login/status")
+    public R<java.util.Map<String, Object>> qrLoginStatus(@RequestParam String ticket) {
+        UserContext.require();
+        return R.ok(qrLoginService.status(ticket));
     }
 
     @GetMapping("/binding")
