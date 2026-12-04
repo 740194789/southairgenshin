@@ -1491,7 +1491,7 @@ namespace SouthAirLauncher
 
                 Label hint = new Label();
                 hint.Dock = DockStyle.Fill;
-                hint.Text = "登录成功会自动读取 Cookie 并关闭窗口；没有反应时点右侧按钮。";
+                hint.Text = "请在页面里登录米游社（签到活动页），登录成功后会自动读取并关闭窗口。";
                 hint.ForeColor = UiColors.TextDim;
                 hint.TextAlign = ContentAlignment.MiddleLeft;
                 hint.Padding = new Padding((int)Math.Round(16 * uiScale), 0, 0, 0);
@@ -1519,7 +1519,19 @@ namespace SouthAirLauncher
                 read.Click += delegate { ReadMihoyoCookie(core, form); };
                 core.NavigationCompleted += delegate { ReadMihoyoCookie(core, form); };
 
-                core.Navigate("https://user.mihoyo.com/");
+                // 登录多在弹层里完成，不会触发页面跳转，这里每 2 秒轮询一次
+                System.Windows.Forms.Timer poll = new System.Windows.Forms.Timer();
+                poll.Interval = 2000;
+                poll.Tick += delegate { ReadMihoyoCookie(core, form); };
+                form.FormClosed += delegate
+                {
+                    poll.Stop();
+                    poll.Dispose();
+                };
+                poll.Start();
+
+                // 用网页签到页登录：这里下发的是 ltuid + ltoken（v1），战绩 / 便笺接口才认
+                core.Navigate("https://webstatic.mihoyo.com/bbs/event/signin-ys/index.html");
                 form.Show(this);
             }
             catch (Exception ex)
@@ -1531,17 +1543,21 @@ namespace SouthAirLauncher
             }
         }
 
+        /** 轮询与导航回调可能同时触发，读 Cookie 期间忽略重复调用 */
+        private bool mihoyoCookieReading;
+
         /** 读取内嵌页面里的米游社 Cookie；拿到登录票据就回传页面并关闭窗口 */
         private async void ReadMihoyoCookie(CoreWebView2 core, Form form)
         {
-            if (core == null || form == null || form.IsDisposed)
+            if (core == null || form == null || form.IsDisposed || mihoyoCookieReading)
             {
                 return;
             }
+            mihoyoCookieReading = true;
             try
             {
                 // 登录跳转后 Cookie 写入略有延迟，等一会儿再读
-                await Task.Delay(1500);
+                await Task.Delay(1200);
                 if (form.IsDisposed)
                 {
                     return;
@@ -1549,9 +1565,11 @@ namespace SouthAirLauncher
                 List<CoreWebView2Cookie> cookies = new List<CoreWebView2Cookie>();
                 string[] uris =
                 {
-                    "https://user.mihoyo.com/",
                     "https://webstatic.mihoyo.com/",
+                    "https://user.mihoyo.com/",
+                    "https://www.miyoushe.com/",
                     "https://api-takumi.mihoyo.com/",
+                    "https://api-takumi-record.mihoyo.com/",
                     "https://mihoyo.com/"
                 };
                 foreach (string uri in uris)
@@ -1578,6 +1596,10 @@ namespace SouthAirLauncher
             catch (Exception ex)
             {
                 AppendLog("读取米游社 Cookie 失败：" + ex.Message);
+            }
+            finally
+            {
+                mihoyoCookieReading = false;
             }
         }
 
