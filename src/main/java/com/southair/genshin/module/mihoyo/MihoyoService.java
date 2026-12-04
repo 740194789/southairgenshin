@@ -102,11 +102,17 @@ public class MihoyoService {
             }
         }
 
-        // 能成功读取便笺才保存，避免存下一份无效凭证
+        // 能成功读取便笺才保存，避免存下一份无效凭证；
+        // 但风控（5003 等）需要先保存凭证才能进入人机验证，所以这类错误延后抛出
+        MihoyoApiException risk = null;
         try {
             apiClient.dailyNote(type, uid, server, cookie, challengeOf(userId, type));
         } catch (MihoyoApiException e) {
-            throw friendly(e);
+            if (needsVerification(e.getRetcode())) {
+                risk = e;
+            } else {
+                throw friendly(e);
+            }
         }
 
         if (binding == null) {
@@ -122,6 +128,9 @@ public class MihoyoService {
         repository.save(binding);
         noteCache.remove(cacheKey(userId, type));
         clearRecordCache(userId, type);
+        if (risk != null) {
+            throw friendly(risk);
+        }
         return toBindingVO(binding, type);
     }
 
@@ -631,12 +640,16 @@ public class MihoyoService {
         return accountId.substring(0, 2) + "****" + accountId.substring(accountId.length() - 2);
     }
 
+    private static boolean needsVerification(int code) {
+        return code == 5003 || code == 10035 || code == 10041 || code == 1034;
+    }
+
     private BusinessException friendly(MihoyoApiException e) {
         int code = e.getRetcode();
         if (code == -100 || code == -101 || code == 1008 || code == 10001) {
             return new BusinessException("米游社 Cookie 已失效，请在设置中重新获取并绑定");
         }
-        if (code == 5003 || code == 10035 || code == 10041 || code == 1034) {
+        if (needsVerification(code)) {
             return new BusinessException(code, "米游社要求人机验证（错误码 " + code
                     + "）：请点设置页「人机验证」完成滑动验证，完成后会自动重试");
         }

@@ -8967,8 +8967,20 @@
             if (closed) {
                 return;
             }
+            var message = (err && err.message) || '申请验证失败，请稍后重试';
+            // 还没绑定但输入框里有 Cookie：先保存凭证，保存失败会自动再打开本流程
+            var input = $('#mihoyo-cookie');
+            if (message.indexOf('还没有绑定') >= 0 && input && input.value.trim()) {
+                close();
+                toast('正在保存米游社凭证…');
+                var save = $('#mihoyo-save');
+                if (save) {
+                    save.click();
+                }
+                return;
+            }
             box.textContent = '无法开始验证';
-            setStatus((err && err.message) || '申请验证失败，请稍后重试');
+            setStatus(message);
         });
 
         $('.modal-close', mask).addEventListener('click', close);
