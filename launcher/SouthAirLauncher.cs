@@ -1517,9 +1517,10 @@ namespace SouthAirLauncher
                 core.Settings.AreDefaultContextMenusEnabled = false;
                 core.Settings.AreDevToolsEnabled = false;
                 core.Settings.IsStatusBarEnabled = false;
-                // 米游社对旧内核 UA 有兼容提示，这里固定成常见 Chrome 版本
-                core.Settings.UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                    + "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
+                // 用手机 UA：米游社桌面上会只给「扫码下载手机端」，手机 UA 才会显示账号 / 短信登录
+                string loginUserAgent = "Mozilla/5.0 (Linux; Android 13; Pixel 7) "
+                    + "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36";
+                core.Settings.UserAgent = loginUserAgent;
 
                 read.Click += delegate { ReadMihoyoCookie(core, form); };
                 core.NavigationCompleted += delegate { ReadMihoyoCookie(core, form); };
