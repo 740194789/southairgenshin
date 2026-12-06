@@ -8082,19 +8082,22 @@
         var pulled = Math.max(0, Number(gachaCount) || 0);
         var rank;
         var source;
-        if (scanned) {
-            rank = kind === 'character'
-                ? Math.min(6, Math.max(0, Math.floor(Number(ocrRank))))
-                : Math.min(5, Math.max(1, Math.floor(Number(ocrRank))));
-            source = '识图确认';
-        } else if (synced) {
+        if (synced) {
             rank = kind === 'character'
                 ? Math.min(6, Math.max(0, Math.floor(Number(syncedRank))))
                 : Math.min(5, Math.max(1, Math.floor(Number(syncedRank))));
             source = '米游社同步';
+        } else if (scanned) {
+            rank = kind === 'character'
+                ? Math.min(6, Math.max(0, Math.floor(Number(ocrRank))))
+                : Math.min(5, Math.max(1, Math.floor(Number(ocrRank))));
+            source = '识图确认';
+        } else if (manual > 0) {
+            rank = kind === 'character' ? Math.min(6, Math.max(0, stock - 1)) : Math.min(5, stock);
+            source = '手动补充';
         } else if (stock > 0) {
             rank = kind === 'character' ? Math.min(6, stock - 1) : Math.min(5, stock);
-            source = '抽卡 ' + stock + (kind === 'character' ? ' 份' : ' 把');
+            source = '抽卡 ' + stock + (kind === 'character' ? ' 份（补充）' : ' 把（补充）');
         } else {
             rank = kind === 'character' ? 0 : 1;
             source = '未拥有';
@@ -8198,10 +8201,10 @@
                 }
             });
             sections[def.key].sort(function (a, b) {
-                var rankA = a.ocrRank !== undefined ? a.ocrRank
-                    : (a.syncRank !== undefined ? a.syncRank : a.count + a.manual);
-                var rankB = b.ocrRank !== undefined ? b.ocrRank
-                    : (b.syncRank !== undefined ? b.syncRank : b.count + b.manual);
+                var rankA = a.syncRank !== undefined ? a.syncRank
+                    : (a.ocrRank !== undefined ? a.ocrRank : a.count + a.manual);
+                var rankB = b.syncRank !== undefined ? b.syncRank
+                    : (b.ocrRank !== undefined ? b.ocrRank : b.count + b.manual);
                 if (rankA !== rankB) {
                     return rankB - rankA;
                 }
