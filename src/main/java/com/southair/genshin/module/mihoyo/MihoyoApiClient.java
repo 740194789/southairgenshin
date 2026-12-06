@@ -43,6 +43,11 @@ public class MihoyoApiClient {
     private static final String DEVICE_FP_URL = "https://public-data-api.mihoyo.com/device-fp/api/getFp";
     private static final String CARD_API = "/game_record/app/card/wapi";
     private static final String DAILY_NOTE_PATH = "/game_record/app/genshin/api/dailyNote";
+    /** 人机验证声明的目标接口，参考 H5 战绩工具使用完整地址 */
+    private static final String CHALLENGE_PATH =
+            "https://api-takumi-record.mihoyo.com/game_record/genshin/api/dailyNote";
+    private static final String CHALLENGE_TOOL_VERSION = "v5.0.1-ys";
+    private static final String CHALLENGE_PAGE = "v5.0.1-ys_#/ys/daily";
     /** 签到接口使用独立盐值与旧式 DS（不含 body / query） */
     private static final String SIGN_DS_SALT = "9nQiU3AV0rJSIBWgdynfoGMGKaklfbM7";
     private static final char[] RANDOM_CHARS =
@@ -432,10 +437,15 @@ public class MihoyoApiClient {
         headers.set("x-rpc-channel", "miyousheluodi");
         if (verification) {
             headers.set("x-rpc-challenge_game", "2");
-            headers.set("x-rpc-challenge_path", DAILY_NOTE_PATH);
+            headers.set("x-rpc-challenge_path", CHALLENGE_PATH);
+            headers.set("x-rpc-tool_version", CHALLENGE_TOOL_VERSION);
+            headers.set("x-rpc-page", CHALLENGE_PAGE);
+            headers.set("x-rpc-language", "zh-cn");
         }
         if (challenge != null && !challenge.isEmpty()) {
+            // 服务端历史上使用过拼错的 chellange，两个都带上
             headers.set("x-rpc-challenge", challenge);
+            headers.set("x-rpc-chellange", challenge);
         }
 
         HttpEntity<String> entity = new HttpEntity<>(body, headers);

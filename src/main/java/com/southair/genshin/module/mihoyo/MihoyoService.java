@@ -651,6 +651,9 @@ public class MihoyoService {
         if (code == -100 || code == -101 || code == 1008 || code == 10001) {
             return new BusinessException("米游社 Cookie 已失效，请在设置中重新获取并绑定");
         }
+        if (code == 10306) {
+            return new BusinessException(code, "人机验证已失效或未通过，请关闭弹窗后重新验证");
+        }
         if (needsVerification(code)) {
             return new BusinessException(code, "米游社要求人机验证（错误码 " + code
                     + "）：请点设置页「人机验证」完成滑动验证，完成后会自动重试");
