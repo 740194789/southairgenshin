@@ -11,19 +11,33 @@
  * 支持两种调用方式：
  *   1. 小程序 wx.cloud.callFunction（event 直接带 action）
  *   2. 云开发「HTTP 访问服务」（event 带 httpMethod / body）
+ *
+ * 另外提供 action=release：服务端回源 GitHub Release，返回版本标签与下载地址
+ * （含镜像），供桌面启动器检查更新，避免客户端直连 GitHub 失败。
  */
 
 var crypto = require('crypto');
+var https = require('https');
 var cloud = require('wx-server-sdk');
 
 cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV });
 var db = cloud.database();
 
 var COLLECTION = 'sync_data';
+var RELEASE_COLLECTION = 'release_info';
 var MAX_PAYLOAD = 900 * 1024;
 var CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 var CODE_LENGTH = 24;
 var CODE_PATTERN = new RegExp('^[' + CODE_ALPHABET + ']{20,64}$');
+
+/* 更新通道：服务端回源 GitHub，客户端不必直连（国内网络更容易成功） */
+var GITHUB_REPO = '740194789/southairgenshin';
+var RELEASE_CACHE_MS = 10 * 60 * 1000;
+var RELEASE_MIRRORS = [
+  'https://ghfast.top/',
+  'https://gh-proxy.com/',
+  'https://ghproxy.net/'
+];
 
 /* ---------------- 工具 ---------------- */
 
@@ -150,6 +164,131 @@ async function getDoc(id) {
   }
 }
 
+/* ---------------- 更新通道 ---------------- */
+
+/** 服务端拉取文本（跟随 3 次重定向），拿 Release 订阅源用 */
+function fetchText(url, redirects) {
+  return new Promise(function (resolve, reject) {
+    var left = redirects === undefined ? 3 : redirects;
+    var req = https.get(url, {
+      headers: { 'user-agent': 'NankongTeyvat-Launcher', 'accept': '*/*' },
+      timeout: 8000
+    }, function (res) {
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && left > 0) {
+        res.resume();
+        var next = res.headers.location;
+        if (next.charAt(0) === '/') {
+          next = 'https://github.com' + next;
+        }
+        resolve(fetchText(next, left - 1));
+        return;
+      }
+      if (res.statusCode !== 200) {
+        res.resume();
+        reject(new Error('HTTP ' + res.statusCode));
+        return;
+      }
+      var chunks = [];
+      var size = 0;
+      res.on('data', function (chunk) {
+        size += chunk.length;
+        if (size > 512 * 1024) {
+          req.destroy(new Error('响应内容过大'));
+          return;
+        }
+        chunks.push(chunk);
+      });
+      res.on('end', function () {
+        resolve(Buffer.concat(chunks).toString('utf8'));
+      });
+    });
+    req.on('timeout', function () { req.destroy(new Error('请求超时')); });
+    req.on('error', reject);
+  });
+}
+
+/** Release 资产名固定，拿到标签就能拼出直连与镜像下载地址 */
+function buildRelease(tag) {
+  var base = 'https://github.com/' + GITHUB_REPO + '/releases/download/' + tag + '/';
+  var jarUrl = base + 'SouthAirGenshin.jar';
+  var exeUrl = base + 'SouthAirLauncher.exe';
+  var jarSources = [jarUrl];
+  var exeSources = [exeUrl];
+  for (var i = 0; i < RELEASE_MIRRORS.length; i++) {
+    jarSources.push(RELEASE_MIRRORS[i] + jarUrl);
+    exeSources.push(RELEASE_MIRRORS[i] + exeUrl);
+  }
+  return {
+    ok: true,
+    tag: tag,
+    commit: tag.indexOf('build-') === 0 ? tag.substring(6) : tag,
+    jarUrl: jarUrl,
+    exeUrl: exeUrl,
+    jarSources: jarSources,
+    exeSources: exeSources
+  };
+}
+
+/** releases.atom 没有频率限制，比 API 更适合当回源 */
+function parseAtomTag(xml) {
+  var match = /<id>tag:github\.com,2008:Repository\/\d+\/([^<]+)<\/id>/.exec(xml);
+  if (!match) {
+    match = /\/releases\/tag\/([^"<]+)"/.exec(xml);
+  }
+  return match ? match[1] : '';
+}
+
+async function readReleaseCache() {
+  try {
+    var res = await db.collection(RELEASE_COLLECTION).doc('latest').get();
+    return res && res.data ? res.data : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+async function writeReleaseCache(info) {
+  try {
+    await db.collection(RELEASE_COLLECTION).doc('latest').set({
+      data: {
+        tag: info.tag,
+        commit: info.commit,
+        jarUrl: info.jarUrl,
+        exeUrl: info.exeUrl,
+        jarSources: info.jarSources,
+        exeSources: info.exeSources,
+        updatedAt: db.serverDate()
+      }
+    });
+  } catch (e) {
+    // 没建 release_info 集合只是少了缓存，不影响返回
+  }
+}
+
+async function releaseInfo() {
+  var cached = await readReleaseCache();
+  if (cached && cached.tag && Date.now() - toMs(cached.updatedAt) < RELEASE_CACHE_MS) {
+    return Object.assign({ ok: true, cached: true }, buildRelease(cached.tag));
+  }
+  try {
+    var xml = await fetchText('https://github.com/' + GITHUB_REPO + '/releases.atom');
+    var tag = parseAtomTag(xml);
+    if (!tag) {
+      throw new Error('未解析到最新版本标签');
+    }
+    var info = buildRelease(tag);
+    await writeReleaseCache(info);
+    return info;
+  } catch (e) {
+    // 回源失败时退回上一次缓存，客户端仍能拿到可用的下载地址
+    if (cached && cached.tag) {
+      return Object.assign({ ok: true, stale: true, error: '取最新版本失败：' + e.message },
+        buildRelease(cached.tag));
+    }
+    throw e;
+  }
+}
+
 /* ---------------- 业务 ---------------- */
 
 async function create() {
@@ -255,6 +394,9 @@ async function handle(event) {
   }
   if (action === 'create') {
     return await create();
+  }
+  if (action === 'release') {
+    return await releaseInfo();
   }
 
   var code = normalizeCode(data.code);

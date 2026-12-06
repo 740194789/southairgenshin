@@ -450,6 +450,20 @@ namespace SouthAirLauncher
         private const int MaxTicks = 240; // 400ms * 240 ≈ 96 秒
         private const string RepoLatestRelease =
             "https://api.github.com/repos/740194789/southairgenshin/releases/latest";
+        /** GitHub 不可达时的自建中转：云函数服务端回源，取版本与下载地址 */
+        private const string CloudUpdateUrl =
+            "https://qq740194789-d5ghcyv7x748499f9.service.tcloudbase.com/syncStore";
+        /** Release 订阅源：无频率限制，可当备用元数据源 */
+        private const string RepoAtomFeed =
+            "https://github.com/740194789/southairgenshin/releases.atom";
+        private const string RepoDownloadBase =
+            "https://github.com/740194789/southairgenshin/releases/download/";
+        /** 直连失败时按顺序尝试的公共镜像前缀 */
+        private static readonly string[] UpdateMirrorPrefixes = {
+            "https://ghfast.top/",
+            "https://gh-proxy.com/",
+            "https://ghproxy.net/"
+        };
         private const string JarFileName = "南空提瓦特小助手.jar";
         private const string UpdateUserAgent = "NankongTeyvat-Launcher";
 
@@ -2565,61 +2579,293 @@ namespace SouthAirLauncher
             }
         }
 
-        /** 读取 GitHub 最新 Release：标签为 build-<commit>，资产为南空提瓦特小助手.jar */
-        private static ReleaseInfo FetchLatestRelease()
+        /** 更新通道统一设置：TLS 1.2、关闭 Expect:100、放宽并发连接 */
+        private static void PrepareUpdateNetwork()
         {
             try
             {
-                // 旧版 .NET Framework 默认可能不带 TLS 1.2，GitHub API 会直接断开
+                // 旧版 .NET Framework 默认可能不带 TLS 1.2，GitHub 会直接断开
                 ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;
             }
             catch
             {
                 // 不支持时保持默认协议
             }
-            using (WebClient client = new WebClient())
+            try
             {
-                client.Headers["User-Agent"] = UpdateUserAgent;
-                client.Headers["Accept"] = "application/vnd.github+json";
-                string json = client.DownloadString(RepoLatestRelease);
-
-                ReleaseInfo info = new ReleaseInfo();
-                Match tag = Regex.Match(json, "\"tag_name\"\\s*:\\s*\"([^\"]+)\"");
-                if (tag.Success)
+                ServicePointManager.Expect100Continue = false;
+                if (ServicePointManager.DefaultConnectionLimit < 8)
                 {
-                    info.Tag = tag.Groups[1].Value;
+                    ServicePointManager.DefaultConnectionLimit = 8;
                 }
-                if (!info.Tag.StartsWith("build-", StringComparison.OrdinalIgnoreCase))
-                {
-                    throw new InvalidOperationException("最新 Release 标签不是 build-<commit> 格式");
-                }
-                info.Commit = info.Tag.Substring("build-".Length);
-
-                /* 资产名可能包含中文，browser_download_url 是百分号编码，所以只按 .jar 后缀匹配 */
-                Match asset = Regex.Match(json, "\"browser_download_url\"\\s*:\\s*\"([^\"]+\\.jar)\"");
-                if (!asset.Success)
-                {
-                    throw new InvalidOperationException("最新 Release 中没有 .jar 资产");
-                }
-                info.AssetUrl = asset.Groups[1].Value;
-
-                /* 启动器本体也一起发：可执行文件按 .exe 后缀匹配 */
-                Match launcher = Regex.Match(json,
-                    "\"browser_download_url\"\\s*:\\s*\"([^\"]+\\.exe)\"");
-                if (launcher.Success)
-                {
-                    info.LauncherUrl = launcher.Groups[1].Value;
-                }
-                return info;
+            }
+            catch
+            {
+                // 个别精简运行时没有这些开关
             }
         }
 
-        private static void DownloadAsset(string url, string target)
+        /** 单次 HTTP 请求；超时是必须的，否则被墙的 IP 会卡很久才报错 */
+        private static string FetchText(string url, string accept, string method, string postBody)
         {
-            using (WebClient client = new WebClient())
+            HttpWebRequest request = (HttpWebRequest)WebRequest.Create(url);
+            request.UserAgent = UpdateUserAgent;
+            request.Accept = accept;
+            request.Method = method;
+            request.AllowAutoRedirect = true;
+            request.Timeout = 12000;
+            request.ReadWriteTimeout = 15000;
+            request.KeepAlive = false;
+            if (postBody != null)
             {
-                client.Headers["User-Agent"] = UpdateUserAgent;
-                client.DownloadFile(url, target);
+                byte[] bytes = Encoding.UTF8.GetBytes(postBody);
+                request.ContentType = "application/json; charset=utf-8";
+                request.ContentLength = bytes.Length;
+                using (Stream stream = request.GetRequestStream())
+                {
+                    stream.Write(bytes, 0, bytes.Length);
+                }
+            }
+            using (HttpWebResponse response = (HttpWebResponse)request.GetResponse())
+            using (Stream stream = response.GetResponseStream())
+            using (StreamReader reader = new StreamReader(stream, Encoding.UTF8))
+            {
+                return reader.ReadToEnd();
+            }
+        }
+
+        /** 单个地址失败后退避重试一次；镜像偶发 5xx 时比直接失败划算 */
+        private static string FetchTextWithRetry(string url, string accept, string method, string postBody)
+        {
+            Exception last = null;
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                try
+                {
+                    return FetchText(url, accept, method, postBody);
+                }
+                catch (Exception ex)
+                {
+                    last = ex;
+                    Thread.Sleep(400 * (attempt + 1));
+                }
+            }
+            throw last;
+        }
+
+        /** 由标签推出资产地址：Release 资产名固定，不依赖 API 返回的 JSON */
+        private static ReleaseInfo ReleaseFromTag(string tag)
+        {
+            if (!tag.StartsWith("build-", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException("最新 Release 标签不是 build-<commit> 格式");
+            }
+            ReleaseInfo info = new ReleaseInfo();
+            info.Tag = tag;
+            info.Commit = tag.Substring("build-".Length);
+            string baseUrl = RepoDownloadBase + tag + "/";
+            info.AssetUrl = baseUrl + "SouthAirGenshin.jar";
+            info.LauncherUrl = baseUrl + "SouthAirLauncher.exe";
+            return info;
+        }
+
+        private static ReleaseInfo ParseGitHubApi(string json)
+        {
+            Match tag = Regex.Match(json, "\"tag_name\"\\s*:\\s*\"([^\"]+)\"");
+            if (!tag.Success)
+            {
+                throw new InvalidOperationException("GitHub 接口没有返回版本标签");
+            }
+            ReleaseInfo info = ReleaseFromTag(tag.Groups[1].Value);
+            /* 资产名可能包含中文，browser_download_url 是百分号编码，所以只按后缀匹配 */
+            Match asset = Regex.Match(json, "\"browser_download_url\"\\s*:\\s*\"([^\"]+\\.jar)\"");
+            if (asset.Success)
+            {
+                info.AssetUrl = asset.Groups[1].Value;
+            }
+            Match launcher = Regex.Match(json,
+                "\"browser_download_url\"\\s*:\\s*\"([^\"]+\\.exe)\"");
+            if (launcher.Success)
+            {
+                info.LauncherUrl = launcher.Groups[1].Value;
+            }
+            return info;
+        }
+
+        private static ReleaseInfo ParseAtomFeed(string xml)
+        {
+            Match entry = Regex.Match(xml,
+                "<id>tag:github\\.com,2008:Repository/\\d+/([^<]+)</id>");
+            if (!entry.Success)
+            {
+                throw new InvalidOperationException("Release 订阅源里没有版本标签");
+            }
+            return ReleaseFromTag(entry.Groups[1].Value.Trim());
+        }
+
+        private static ReleaseInfo ParseCloudRelease(string json)
+        {
+            Match tag = Regex.Match(json, "\"tag\"\\s*:\\s*\"([^\"]+)\"");
+            if (!tag.Success)
+            {
+                throw new InvalidOperationException("中转服务没有返回版本标签");
+            }
+            ReleaseInfo info = ReleaseFromTag(tag.Groups[1].Value);
+            Match jar = Regex.Match(json, "\"jarUrl\"\\s*:\\s*\"([^\"]+)\"");
+            if (jar.Success)
+            {
+                info.AssetUrl = UnescapeJsonUrl(jar.Groups[1].Value);
+            }
+            Match exe = Regex.Match(json, "\"exeUrl\"\\s*:\\s*\"([^\"]+)\"");
+            if (exe.Success)
+            {
+                info.LauncherUrl = UnescapeJsonUrl(exe.Groups[1].Value);
+            }
+            return info;
+        }
+
+        private static string UnescapeJsonUrl(string value)
+        {
+            return value.Replace("\\/", "/").Replace("\\u0026", "&");
+        }
+
+        /** 读取最新 Release：自建中转 → GitHub 接口 → 订阅源 → 镜像订阅源 */
+        private static ReleaseInfo FetchLatestRelease()
+        {
+            PrepareUpdateNetwork();
+            List<string> errors = new List<string>();
+
+            try
+            {
+                string json = FetchTextWithRetry(CloudUpdateUrl, "application/json", "POST",
+                    "{\"action\":\"release\"}");
+                return ParseCloudRelease(json);
+            }
+            catch (Exception ex)
+            {
+                errors.Add("中转服务：" + ex.Message);
+            }
+
+            try
+            {
+                string json = FetchTextWithRetry(RepoLatestRelease,
+                    "application/vnd.github+json", "GET", null);
+                return ParseGitHubApi(json);
+            }
+            catch (Exception ex)
+            {
+                errors.Add("GitHub 接口：" + ex.Message);
+            }
+
+            try
+            {
+                string xml = FetchTextWithRetry(RepoAtomFeed, "application/atom+xml", "GET", null);
+                return ParseAtomFeed(xml);
+            }
+            catch (Exception ex)
+            {
+                errors.Add("GitHub 订阅源：" + ex.Message);
+            }
+
+            foreach (string prefix in UpdateMirrorPrefixes)
+            {
+                try
+                {
+                    string xml = FetchTextWithRetry(prefix + RepoAtomFeed,
+                        "application/atom+xml", "GET", null);
+                    return ParseAtomFeed(xml);
+                }
+                catch (Exception ex)
+                {
+                    errors.Add(prefix + "：" + ex.Message);
+                }
+            }
+
+            throw new InvalidOperationException(
+                "无法连接更新服务器，已尝试中转、GitHub 与镜像。" + Environment.NewLine
+                    + string.Join(Environment.NewLine, errors.ToArray()) + Environment.NewLine
+                    + Environment.NewLine
+                    + "可以稍后重试、开着代理再试，或到 Release 页手动下载覆盖。");
+        }
+
+        /** 下载更新文件：直连失败自动换镜像，并用校验函数挡住镜像的错误页 */
+        private static void DownloadAsset(string url, string target, Func<string, bool> validator)
+        {
+            PrepareUpdateNetwork();
+            List<string> candidates = new List<string>();
+            if (url.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+            {
+                candidates.Add(url);
+            }
+            if (url.IndexOf("github.com/", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                foreach (string prefix in UpdateMirrorPrefixes)
+                {
+                    candidates.Add(prefix + url);
+                }
+            }
+
+            List<string> errors = new List<string>();
+            foreach (string candidate in candidates)
+            {
+                for (int attempt = 0; attempt < 2; attempt++)
+                {
+                    try
+                    {
+                        if (File.Exists(target))
+                        {
+                            File.Delete(target);
+                        }
+                        DownloadOnce(candidate, target);
+                        if (validator != null && !validator(target))
+                        {
+                            throw new InvalidOperationException("文件校验未通过");
+                        }
+                        return;
+                    }
+                    catch (Exception ex)
+                    {
+                        errors.Add(candidate + "：" + ex.Message);
+                        Thread.Sleep(300 * (attempt + 1));
+                    }
+                }
+            }
+
+            if (File.Exists(target))
+            {
+                try
+                {
+                    File.Delete(target);
+                }
+                catch
+                {
+                    // 临时文件删不掉也不影响下次重试
+                }
+            }
+            throw new InvalidOperationException(
+                "更新文件下载失败，已尝试 " + candidates.Count + " 个下载地址。"
+                    + Environment.NewLine + string.Join(Environment.NewLine, errors.ToArray()));
+        }
+
+        private static void DownloadOnce(string url, string target)
+        {
+            HttpWebRequest request = (HttpWebRequest)WebRequest.Create(url);
+            request.UserAgent = UpdateUserAgent;
+            request.Accept = "*/*";
+            request.AllowAutoRedirect = true;
+            request.Timeout = 15000;
+            request.ReadWriteTimeout = 60000;
+            request.KeepAlive = false;
+            using (HttpWebResponse response = (HttpWebResponse)request.GetResponse())
+            using (Stream input = response.GetResponseStream())
+            using (FileStream output = new FileStream(target, FileMode.Create, FileAccess.Write))
+            {
+                byte[] buffer = new byte[81920];
+                int read;
+                while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
+                {
+                    output.Write(buffer, 0, read);
+                }
             }
         }
 
@@ -2708,7 +2954,7 @@ namespace SouthAirLauncher
                     {
                         File.Delete(tempExe);
                     }
-                    await Task.Run(delegate { DownloadAsset(release.LauncherUrl, tempExe); });
+                    await Task.Run(delegate { DownloadAsset(release.LauncherUrl, tempExe, IsValidExe); });
                     if (!IsValidExe(tempExe))
                     {
                         File.Delete(tempExe);
@@ -2734,7 +2980,7 @@ namespace SouthAirLauncher
                     {
                         File.Delete(temp);
                     }
-                    await Task.Run(delegate { DownloadAsset(release.AssetUrl, temp); });
+                    await Task.Run(delegate { DownloadAsset(release.AssetUrl, temp, IsValidJar); });
                     if (!IsValidJar(temp))
                     {
                         File.Delete(temp);
