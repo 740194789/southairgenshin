@@ -136,13 +136,14 @@ public class MihoyoApiClient {
     }
 
     /**
-     * 已拥有角色列表。
+     * 已拥有角色列表。官方接口要求 POST，body 传 role_id 与 server。
      */
     public JsonNode characterList(String uid, String server, String cookie) {
-        String query = "server=" + server + "&role_id=" + uid;
-        String url = properties.getRecordBase()
-                + "/game_record/app/genshin/api/character/list?" + query;
-        JsonNode root = exchange(HttpMethod.GET, url, query, null, cookie,
+        ObjectNode body = objectMapper.createObjectNode();
+        body.put("role_id", uid);
+        body.put("server", server);
+        String url = properties.getRecordBase() + "/game_record/app/genshin/api/character/list";
+        JsonNode root = exchange(HttpMethod.POST, url, "", toJson(body), cookie,
                 GameType.GENSHIN, WEB_REFERER);
         ensureOk(root);
         return root.path("data");
@@ -152,14 +153,23 @@ public class MihoyoApiClient {
      * 单个角色详情：面板属性、武器、已装备圣遗物与技能。
      */
     public JsonNode characterDetail(String uid, String server, String cookie, long avatarId) {
-        String query = "server=" + server + "&role_id=" + uid
-                + "&character_ids%5B%5D=" + avatarId;
-        String url = properties.getRecordBase()
-                + "/game_record/app/genshin/api/character/detail?" + query;
-        JsonNode root = exchange(HttpMethod.GET, url, query, null, cookie,
+        ObjectNode body = objectMapper.createObjectNode();
+        body.put("role_id", uid);
+        body.put("server", server);
+        body.putArray("character_ids").add(avatarId);
+        String url = properties.getRecordBase() + "/game_record/app/genshin/api/character/detail";
+        JsonNode root = exchange(HttpMethod.POST, url, "", toJson(body), cookie,
                 GameType.GENSHIN, WEB_REFERER);
         ensureOk(root);
         return root.path("data");
+    }
+
+    private String toJson(JsonNode body) {
+        try {
+            return objectMapper.writeValueAsString(body);
+        } catch (Exception e) {
+            throw new BusinessException(500, "生成请求失败");
+        }
     }
 
     /**
