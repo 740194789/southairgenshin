@@ -8209,6 +8209,62 @@
         });
     }
 
+    /** 从米游社同步命座（全部已拥有角色）与精炼（仅当前已装备的五星武器） */
+    function syncCollectionFromMihoyo(button) {
+        if (!state.profileUid) {
+            toast('请先在顶部切换到具体 UID 档案', 'error');
+            return;
+        }
+        var label = button.textContent;
+        button.disabled = true;
+        button.textContent = '同步中…';
+        api('/api/mihoyo/characters').then(function (data) {
+            var list = (data && (data.list || data.avatars)) || [];
+            if (!list.length) {
+                throw new Error('米游社没有返回角色数据');
+            }
+            var owned = loadOwnedData();
+            var weaponNames = nameLists('genshin').weapons;
+            var characters = 0;
+            var weapons = 0;
+            list.forEach(function (item) {
+                if (!item) {
+                    return;
+                }
+                var info = item.base || item;
+                var name = info.name;
+                if (!name) {
+                    return;
+                }
+                var rarity = Number(info.rarity) || 0;
+                var four = rarity ? rarity === 4 : isFourStarCharacter('genshin', name);
+                var section = four ? 'characters4' : 'characters5';
+                var constellation = Number(info.actived_constellation_num);
+                if (!isNaN(constellation)) {
+                    owned[section][name] = Math.max(0, Math.min(6, constellation));
+                    characters++;
+                }
+                var weapon = item.weapon || info.weapon;
+                if (weapon && weapon.name
+                        && (Number(weapon.rarity) === 5 || weaponNames.indexOf(weapon.name) >= 0)) {
+                    var affix = Number(weapon.affix_level);
+                    if (!isNaN(affix)) {
+                        owned.weapons5[weapon.name] = Math.max(1, Math.min(5, affix));
+                        weapons++;
+                    }
+                }
+            });
+            saveOwnedData(owned);
+            toast('同步完成：角色 ' + characters + ' 名，已装备五星武器 ' + weapons + ' 把'
+                + (weapons ? '' : '（未装备的武器米游社不返回精炼）'));
+            loadCollection();
+        }).catch(function (err) {
+            toast(err.message || '从米游社同步失败', 'error');
+            button.disabled = false;
+            button.textContent = label;
+        });
+    }
+
     function loadCollection() {
         var el = $('#view-collection');
         var game = state.game;
@@ -8225,6 +8281,10 @@
                 + ' · 角色最高 C6，武器最高 R5'
                 + (game === 'genshin' ? ' · 支持截图识图' : '') + '</p></div>'
                 + '<div class="head-actions">'
+                + (game === 'genshin' && state.profileUid
+                    ? '<button class="btn btn-outline" id="collection-sync-mihoyo" type="button">'
+                    + '从米游社同步</button>'
+                    : '')
                 + '<button class="btn btn-primary" id="collection-enter" type="button">+ 录入图鉴</button>'
                 + '</div></div>'
                 + collectionSectionsHtml(game, items || [], owned, g, ocr)
@@ -8242,6 +8302,13 @@
                     return openEntryMenu('录入收藏图鉴', '选择录入方式', actions);
                 });
             });
+
+            var syncButton = $('#collection-sync-mihoyo');
+            if (syncButton) {
+                syncButton.addEventListener('click', function () {
+                    syncCollectionFromMihoyo(syncButton);
+                });
+            }
 
             function removeOwned(section, name) {
                 if (!window.confirm('清除「' + name + '」的手动补充？')) {
