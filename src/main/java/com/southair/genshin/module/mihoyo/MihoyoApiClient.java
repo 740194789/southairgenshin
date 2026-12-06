@@ -43,6 +43,10 @@ public class MihoyoApiClient {
     private static final String DEVICE_FP_URL = "https://public-data-api.mihoyo.com/device-fp/api/getFp";
     private static final String CARD_API = "/game_record/app/card/wapi";
     private static final String DAILY_NOTE_PATH = "/game_record/app/genshin/api/dailyNote";
+    /** 签到接口使用独立盐值与旧式 DS（不含 body / query） */
+    private static final String SIGN_DS_SALT = "9nQiU3AV0rJSIBWgdynfoGMGKaklfbM7";
+    private static final char[] RANDOM_CHARS =
+            "0123456789abcdefghijklmnopqrstuvwxyz".toCharArray();
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private final Map<String, String> deviceFpCache = new ConcurrentHashMap<>();
@@ -161,13 +165,23 @@ public class MihoyoApiClient {
     /**
      * 执行每日签到。已签到按成功处理，避免自动任务反复报错。
      */
-    public SignResult signIn(String game, String cookie) {
+    public SignResult signIn(String game, String uid, String server, String cookie) {
         String actId = GameType.isStarRail(game)
                 ? properties.getStarrailActId()
                 : properties.getGenshinActId();
-        String body = "{\"act_id\":\"" + actId + "\"}";
+        ObjectNode bodyNode = objectMapper.createObjectNode();
+        bodyNode.put("act_id", actId);
+        bodyNode.put("uid", uid);
+        bodyNode.put("region", server);
+        bodyNode.put("lang", "zh-cn");
+        String body;
+        try {
+            body = objectMapper.writeValueAsString(bodyNode);
+        } catch (Exception e) {
+            throw new BusinessException(500, "生成签到请求失败");
+        }
         String url = properties.getSignBase() + "/event/luna/sign";
-        JsonNode root = exchange(HttpMethod.POST, url, null, body, cookie, game, SIGN_REFERER);
+        JsonNode root = exchangeSign(url, body, cookie, game);
         int retcode = root.path("retcode").asInt(-1);
         String message = root.path("message").asText("");
         JsonNode data = root.path("data");
@@ -413,9 +427,6 @@ public class MihoyoApiClient {
         if (challenge != null && !challenge.isEmpty()) {
             headers.set("x-rpc-challenge", challenge);
         }
-        if (body != null && url.contains("/event/luna/sign")) {
-            headers.set("x-rpc-signgame", GameType.isStarRail(game) ? "hkrpg" : "genshin");
-        }
 
         HttpEntity<String> entity = new HttpEntity<>(body, headers);
         String response;
@@ -442,6 +453,60 @@ public class MihoyoApiClient {
             throw new BusinessException(502, "米游社接口返回了无法解析的内容，请稍后再试");
         }
         return parsed;
+    }
+
+    /** 签到请求：独立盐值与请求头，与战绩接口不同 */
+    private JsonNode exchangeSign(String url, String body, String cookie, String game) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        headers.setAccept(Collections.singletonList(MediaType.APPLICATION_JSON));
+        headers.set("Cookie", cookie);
+        headers.set("User-Agent", properties.getUserAgent());
+        headers.set("Referer", SIGN_REFERER);
+        headers.set("X-Requested-With", "com.mihoyo.hyperion");
+        headers.set("DS", signDs());
+        headers.set("x-rpc-app_version", properties.getAppVersion());
+        headers.set("x-rpc-client_type", String.valueOf(properties.getClientType()));
+        headers.set("x-rpc-device_id", deviceId(cookie));
+        String deviceFp = deviceFp(cookie);
+        if (!deviceFp.isEmpty()) {
+            headers.set("x-rpc-device_fp", deviceFp);
+        }
+        headers.set("x-rpc-channel", "miyousheluodi");
+        headers.set("x-rpc-platform", "1");
+        headers.set("x-rpc-signgame", GameType.isStarRail(game) ? "hkrpg" : "hk4e");
+
+        HttpEntity<String> entity = new HttpEntity<>(body, headers);
+        String response;
+        try {
+            response = restTemplate.exchange(java.net.URI.create(url), HttpMethod.POST,
+                    entity, String.class).getBody();
+        } catch (RestClientResponseException e) {
+            JsonNode parsed = tryParse(e.getResponseBodyAsString());
+            if (parsed != null && parsed.has("retcode")) {
+                return parsed;
+            }
+            throw new BusinessException(502, "米游社接口请求失败（HTTP " + e.getRawStatusCode() + "）");
+        } catch (ResourceAccessException e) {
+            throw new BusinessException(502, "无法连接米游社接口，请检查网络或代理设置");
+        } catch (Exception e) {
+            throw new BusinessException(502, "调用米游社接口失败：" + e.getMessage());
+        }
+        JsonNode parsed = tryParse(response);
+        if (parsed == null) {
+            throw new BusinessException(502, "米游社接口返回了无法解析的内容，请稍后再试");
+        }
+        return parsed;
+    }
+
+    /** 签到 DS：t,r,md5("salt=..&t=..&r=..")，r 为 6 位小写字母数字 */
+    private String signDs() {
+        long t = System.currentTimeMillis() / 1000;
+        StringBuilder r = new StringBuilder(6);
+        for (int i = 0; i < 6; i++) {
+            r.append(RANDOM_CHARS[RANDOM.nextInt(RANDOM_CHARS.length)]);
+        }
+        return t + "," + r + "," + md5("salt=" + SIGN_DS_SALT + "&t=" + t + "&r=" + r);
     }
 
     private JsonNode tryParse(String text) {

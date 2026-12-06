@@ -239,7 +239,8 @@ public class MihoyoService {
         MihoyoBinding binding = requireBinding(userId, type);
         MihoyoApiClient.SignResult result;
         try {
-            result = apiClient.signIn(type, cipher.decrypt(binding.getCookieCipher()));
+            result = apiClient.signIn(type, binding.getUid(), binding.getServer(),
+                    cipher.decrypt(binding.getCookieCipher()));
         } catch (MihoyoApiException e) {
             throw friendly(e);
         }
@@ -288,6 +289,7 @@ public class MihoyoService {
 
             try {
                 MihoyoApiClient.SignResult result = apiClient.signIn(binding.getGame(),
+                        binding.getUid(), binding.getServer(),
                         cipher.decrypt(binding.getCookieCipher()));
                 binding.setLastCheckInDate(today);
                 binding.setLastCheckInMessage(result.getMessage());
