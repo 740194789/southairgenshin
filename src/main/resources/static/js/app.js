@@ -3116,7 +3116,7 @@
     /* ---------------- 角色面板 / 已装备圣遗物 ---------------- */
 
     var charPanelState = { list: null, avatarId: null, detail: null, scoreMode: 'cv' };
-    var PANEL_TARGET_DEFAULT = { cr: 60, cd: 120, atk: 100, er: 120, em: 100 };
+    var PANEL_TARGET_DEFAULT = { cr: 60, cd: 120, atk: 2000, er: 120, em: 100 };
     /** 生命 / 防御主词条角色，用于综合评分与毕业目标换用对应百分比 */
     var PANEL_HP_SCALERS = ['夜兰', '胡桃', '钟离', '那维莱特', '芙宁娜', '妮露', '珊瑚宫心海', '白术',
         '迪奥娜', '多莉', '莱依拉', '瑶瑶', '托马', '坎蒂丝', '夏洛蒂', '夏沃蕾', '希格雯', '玛拉妮'];
@@ -3406,17 +3406,23 @@
     function panelScalingInfo() {
         var name = panelCharName();
         if (PANEL_HP_SCALERS.indexOf(name) >= 0) {
-            return { key: 'hp', prop: 'FIGHT_PROP_HP_PERCENT', label: '生命值%' };
+            return { key: 'hp', prop: 'FIGHT_PROP_HP_PERCENT', flatProp: 'FIGHT_PROP_HP',
+                label: '生命值%', flatLabel: '生命值' };
         }
         if (PANEL_DEF_SCALERS.indexOf(name) >= 0) {
-            return { key: 'def', prop: 'FIGHT_PROP_DEFENSE_PERCENT', label: '防御力%' };
+            return { key: 'def', prop: 'FIGHT_PROP_DEFENSE_PERCENT', flatProp: 'FIGHT_PROP_DEFENSE',
+                label: '防御力%', flatLabel: '防御力' };
         }
-        return { key: 'atk', prop: 'FIGHT_PROP_ATTACK_PERCENT', label: '攻击力%' };
+        return { key: 'atk', prop: 'FIGHT_PROP_ATTACK_PERCENT', flatProp: 'FIGHT_PROP_ATTACK',
+            label: '攻击力%', flatLabel: '攻击力' };
     }
 
     /** 毕业目标模板：先按武器副属性，再按四件套效果微调 */
     function panelTargetTemplate() {
+        var scale = panelScalingInfo();
         var targets = Object.assign({}, PANEL_TARGET_DEFAULT);
+        /* 主堆属性目标按面板总值给出：攻击力 / 生命值 / 防御力 */
+        targets.atk = scale.key === 'hp' ? 30000 : 2000;
         var detail = charPanelState.detail || {};
         var weapon = detail.weapon || {};
         var subType = panelPropKey((weapon.sub_property || {}).property_type);
@@ -3426,9 +3432,21 @@
         } else if (subType === 'FIGHT_PROP_CRITICAL_HURT') {
             targets.cd = 160;
         } else if (subType === 'FIGHT_PROP_ATTACK_PERCENT') {
-            targets.atk = 130;
-        } else if (subType === 'FIGHT_PROP_HP_PERCENT' || subType === 'FIGHT_PROP_DEFENSE_PERCENT') {
-            targets.atk = 120;
+            if (scale.key === 'atk') {
+                targets.atk = 2200;
+            }
+        } else if (subType === 'FIGHT_PROP_HP_PERCENT') {
+            if (scale.key === 'hp') {
+                targets.atk = 33000;
+            } else if (scale.key === 'atk') {
+                targets.atk = 1900;
+            }
+        } else if (subType === 'FIGHT_PROP_DEFENSE_PERCENT') {
+            if (scale.key === 'def') {
+                targets.atk = 2200;
+            } else if (scale.key === 'atk') {
+                targets.atk = 1900;
+            }
         } else if (subType === 'FIGHT_PROP_CHARGE_EFFICIENCY') {
             targets.er = 180;
         } else if (subType === 'FIGHT_PROP_ELEMENT_MASTERY') {
@@ -3447,7 +3465,9 @@
         })[0];
         if (mainSet === '绝缘之旗印') {
             targets.er = Math.max(targets.er, 200);
-            targets.atk = Math.max(targets.atk, 120);
+            if (scale.key === 'atk') {
+                targets.atk = Math.max(targets.atk, 2100);
+            }
         } else if (mainSet === '冰风迷途的勇士' || mainSet === '逐影猎人') {
             targets.cr = Math.min(targets.cr, 50);
             targets.cd = Math.max(targets.cd, 150);
@@ -3456,13 +3476,20 @@
         } else if (mainSet === '翠绿之影') {
             targets.em = Math.max(targets.em, 150);
         } else if (mainSet === '华馆梦醒形骸记') {
-            targets.atk = Math.min(targets.atk, 90);
+            if (scale.key === 'def') {
+                targets.atk = 2400;
+            }
         }
         return targets;
     }
 
     function loadCharPanelTargets(avatarId) {
         var saved = safeParse(localStorage.getItem(charPanelTargetKey(avatarId))) || {};
+        /* 旧版本主堆属性目标存的是百分比（100 左右），低于 500 视为旧数据，改用总值模板 */
+        if (saved.atk != null && panelNum(saved.atk) < 500) {
+            delete saved.atk;
+            saveCharPanelTargets(avatarId, saved);
+        }
         return Object.assign({}, panelTargetTemplate(), saved);
     }
 
@@ -3570,22 +3597,24 @@
     function charTargetsHtml(props, targets) {
         var scale = panelScalingInfo();
         var rows = [
-            { key: 'cr', label: '暴击率', current: panelPercent(props.FIGHT_PROP_CRITICAL), unit: '%' },
-            { key: 'cd', label: '暴击伤害', current: panelPercent(props.FIGHT_PROP_CRITICAL_HURT), unit: '%' },
-            { key: 'atk', label: scale.label, current: panelPercent(props[scale.prop]), unit: '%' },
-            { key: 'er', label: '元素充能', current: panelPercent(props.FIGHT_PROP_CHARGE_EFFICIENCY), unit: '%' },
-            { key: 'em', label: '元素精通', current: panelNum(props.FIGHT_PROP_ELEMENT_MASTERY), unit: '' }
+            { key: 'cr', label: '暴击率', current: panelPercent(props.FIGHT_PROP_CRITICAL), unit: '%', step: 0.1 },
+            { key: 'cd', label: '暴击伤害', current: panelPercent(props.FIGHT_PROP_CRITICAL_HURT), unit: '%', step: 0.1 },
+            { key: 'atk', label: scale.flatLabel, current: panelNum(props[scale.flatProp]), unit: '', step: 10 },
+            { key: 'er', label: '元素充能', current: panelPercent(props.FIGHT_PROP_CHARGE_EFFICIENCY), unit: '%', step: 0.1 },
+            { key: 'em', label: '元素精通', current: panelNum(props.FIGHT_PROP_ELEMENT_MASTERY), unit: '', step: 10 }
         ];
         return '<div class="char-targets"><h4>毕业目标</h4>'
-            + '<p class="panel-desc">默认按当前武器与圣遗物套装生成模板，可自行修改并保存在本机。</p>'
+            + '<p class="panel-desc">默认按当前武器与圣遗物套装生成模板，可自行修改并保存在本机。主属性按面板总值计算。</p>'
             + rows.map(function (row) {
                 var target = panelNum(targets[row.key]);
                 var diff = target - row.current;
-                var diffText = diff <= 0 ? '已达标' : '还差 ' + diff.toFixed(1) + row.unit;
+                var gap = row.unit === '%' ? diff.toFixed(1) : String(Math.round(diff));
+                var current = row.unit === '%' ? row.current.toFixed(1) : String(Math.round(row.current));
+                var diffText = diff <= 0 ? '已达标' : '还差 ' + gap + row.unit;
                 return '<div class="char-target-row" data-target-row="' + row.key + '">'
                     + '<span>' + esc(row.label) + '</span>'
-                    + '<em>当前 ' + row.current.toFixed(1) + row.unit + '</em>'
-                    + '<input type="number" step="0.1" data-char-target="' + row.key
+                    + '<em>当前 ' + current + row.unit + '</em>'
+                    + '<input type="number" step="' + row.step + '" data-char-target="' + row.key
                     + '" value="' + target + '"/>'
                     + '<b data-target-diff="' + row.key + '">' + esc(diffText) + '</b>'
                     + '</div>';
@@ -3607,15 +3636,16 @@
                 var currentMap = {
                     cr: panelPercent(props.FIGHT_PROP_CRITICAL),
                     cd: panelPercent(props.FIGHT_PROP_CRITICAL_HURT),
-                    atk: panelPercent(props[scale.prop]),
+                    atk: panelNum(props[scale.flatProp]),
                     er: panelPercent(props.FIGHT_PROP_CHARGE_EFFICIENCY),
                     em: panelNum(props.FIGHT_PROP_ELEMENT_MASTERY)
                 };
-                var unit = key === 'em' ? '' : '%';
+                var unit = key === 'em' || key === 'atk' ? '' : '%';
                 var diff = targets[key] - currentMap[key];
                 var el = box.querySelector('[data-target-diff="' + key + '"]');
                 if (el) {
-                    el.textContent = diff <= 0 ? '已达标' : '还差 ' + diff.toFixed(1) + unit;
+                    var gap = unit === '%' ? diff.toFixed(1) : String(Math.round(diff));
+                    el.textContent = diff <= 0 ? '已达标' : '还差 ' + gap + unit;
                     el.classList.toggle('ok', diff <= 0);
                 }
             });
