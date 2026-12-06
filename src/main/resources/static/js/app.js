@@ -3153,9 +3153,72 @@
         FIGHT_PROP_ELEC_ADD_HURT: 1,
         FIGHT_PROP_PHYSICAL_ADD_HURT: 1
     };
+    /** 新版角色详情把属性名换成数字 ID，这里映射回旧字段名 */
+    var PANEL_PROP_KEYS_BY_ID = {
+        '2': 'FIGHT_PROP_HP',
+        '2000': 'FIGHT_PROP_HP',
+        '3': 'FIGHT_PROP_HP_PERCENT',
+        '5': 'FIGHT_PROP_ATTACK',
+        '2001': 'FIGHT_PROP_ATTACK',
+        '6': 'FIGHT_PROP_ATTACK_PERCENT',
+        '8': 'FIGHT_PROP_DEFENSE',
+        '2002': 'FIGHT_PROP_DEFENSE',
+        '9': 'FIGHT_PROP_DEFENSE_PERCENT',
+        '20': 'FIGHT_PROP_CRITICAL',
+        '22': 'FIGHT_PROP_CRITICAL_HURT',
+        '23': 'FIGHT_PROP_CHARGE_EFFICIENCY',
+        '26': 'FIGHT_PROP_HEAL_ADD',
+        '28': 'FIGHT_PROP_ELEMENT_MASTERY',
+        '30': 'FIGHT_PROP_PHYSICAL_ADD_HURT',
+        '40': 'FIGHT_PROP_FIRE_ADD_HURT',
+        '41': 'FIGHT_PROP_ELEC_ADD_HURT',
+        '42': 'FIGHT_PROP_WATER_ADD_HURT',
+        '43': 'FIGHT_PROP_GRASS_ADD_HURT',
+        '44': 'FIGHT_PROP_WIND_ADD_HURT',
+        '45': 'FIGHT_PROP_ROCK_ADD_HURT',
+        '46': 'FIGHT_PROP_ICE_ADD_HURT'
+    };
+
+    function panelPropKey(type) {
+        if (type === undefined || type === null || type === '') {
+            return '';
+        }
+        return PANEL_PROP_KEYS_BY_ID[String(type)] || String(type);
+    }
 
     function panelNum(value) {
         return Number(value) || 0;
+    }
+
+    /** 把官方字符串（可能带 %）统一成旧口径：百分比存成 0.456 这样的比例 */
+    function panelValueOf(type, value) {
+        var text = String(value === undefined || value === null ? '' : value).trim();
+        var num = parseFloat(text);
+        if (isNaN(num)) {
+            return 0;
+        }
+        if (PERCENT_PROPS[panelPropKey(type)]) {
+            return text.indexOf('%') >= 0 ? num / 100 : num;
+        }
+        return num;
+    }
+
+    function panelPercentOf(type, value) {
+        return panelValueOf(type, value) * 100;
+    }
+
+    /** 详情里的属性对象可能叫 final / final_value / value */
+    function panelPropRaw(item) {
+        if (!item) {
+            return '';
+        }
+        if (item.final !== undefined && item.final !== null) {
+            return item.final;
+        }
+        if (item.final_value !== undefined && item.final_value !== null) {
+            return item.final_value;
+        }
+        return item.value === undefined || item.value === null ? '' : item.value;
     }
 
     function panelPercent(value) {
@@ -3163,21 +3226,48 @@
     }
 
     function panelPropText(type, value) {
-        if (PERCENT_PROPS[type]) {
-            return panelPercent(value).toFixed(1) + '%';
+        var key = panelPropKey(type);
+        if (PERCENT_PROPS[key]) {
+            return panelPercentOf(key, value).toFixed(1) + '%';
         }
-        return fmt(Math.round(panelNum(value)));
+        return fmt(Math.round(panelValueOf(key, value)));
     }
 
     function panelPropLabel(type) {
-        return PROP_LABELS[type] || (type || '属性');
+        var key = panelPropKey(type);
+        return PROP_LABELS[key] || (key || '属性');
     }
 
     function charPanelPropMap(detail) {
         var map = {};
-        (detail && detail.prop ? detail.prop : []).forEach(function (item) {
-            if (item && item.property_type) {
-                map[item.property_type] = panelNum(item.final_value);
+        if (!detail) {
+            return map;
+        }
+        // 新版详情把面板拆成四组属性，selected 的最终值优先
+        ['element_properties', 'extra_properties', 'base_properties', 'selected_properties']
+            .forEach(function (name) {
+                var list = detail[name];
+                if (!Array.isArray(list)) {
+                    return;
+                }
+                list.forEach(function (item) {
+                    if (!item) {
+                        return;
+                    }
+                    var key = panelPropKey(item.property_type);
+                    if (key) {
+                        map[key] = panelValueOf(key, panelPropRaw(item));
+                    }
+                });
+            });
+        // 兼容旧结构
+        (detail.prop || []).forEach(function (item) {
+            if (!item) {
+                return;
+            }
+            var key = panelPropKey(item.property_type);
+            if (key && map[key] === undefined) {
+                map[key] = panelValueOf(key, panelPropRaw(item));
             }
         });
         return map;
@@ -3318,7 +3408,7 @@
         })[0] || {};
         var props = charPanelPropMap(detail);
         var weapon = detail.weapon || {};
-        var artifacts = detail.reliquary_list || [];
+        var artifacts = detail.relics || detail.reliquary_list || [];
         var targets = loadCharPanelTargets(charPanelState.avatarId);
         var elemental = elementalBonus(props);
 
@@ -3380,9 +3470,9 @@
             + ' · 精炼 ' + esc(String(weapon.affix_level || 1)) + '</span></div>'
             + '<div class="char-weapon-stats">'
             + '<span>' + esc(panelPropLabel(main.property_type)) + ' '
-            + esc(panelPropText(main.property_type, main.final_value)) + '</span>'
+            + esc(panelPropText(main.property_type, panelPropRaw(main))) + '</span>'
             + (sub.property_type ? '<span>' + esc(panelPropLabel(sub.property_type)) + ' '
-                + esc(panelPropText(sub.property_type, sub.final_value)) + '</span>' : '')
+                + esc(panelPropText(sub.property_type, panelPropRaw(sub))) + '</span>' : '')
             + '</div></div>';
     }
 
@@ -3450,10 +3540,10 @@
             var subs = art.sub_property_list || [];
             var cv = 0;
             subs.forEach(function (sub) {
-                if (sub.property_type === 'FIGHT_PROP_CRITICAL') {
-                    cv += panelPercent(sub.final_value) * 2;
-                } else if (sub.property_type === 'FIGHT_PROP_CRITICAL_HURT') {
-                    cv += panelPercent(sub.final_value);
+                if (panelPropKey(sub.property_type) === 'FIGHT_PROP_CRITICAL') {
+                    cv += panelPercentOf(sub.property_type, panelPropRaw(sub)) * 2;
+                } else if (panelPropKey(sub.property_type) === 'FIGHT_PROP_CRITICAL_HURT') {
+                    cv += panelPercentOf(sub.property_type, panelPropRaw(sub));
                 }
             });
             return '<div class="char-artifact">'
@@ -3463,12 +3553,12 @@
                 + '</div>'
                 + '<div class="char-artifact-main">'
                 + esc(slots[art.pos] || '') + ' · ' + esc(panelPropLabel(main.property_type)) + ' '
-                + esc(panelPropText(main.property_type, main.final_value))
+                + esc(panelPropText(main.property_type, panelPropRaw(main)))
                 + '</div>'
                 + '<div class="char-artifact-subs">'
                 + subs.map(function (sub) {
                     return '<span>' + esc(panelPropLabel(sub.property_type)) + ' '
-                        + esc(panelPropText(sub.property_type, sub.final_value)) + '</span>';
+                        + esc(panelPropText(sub.property_type, panelPropRaw(sub))) + '</span>';
                 }).join('')
                 + '</div>'
                 + '<div class="char-artifact-foot"><span>Lv.' + esc(String(art.level || 0))
@@ -3482,9 +3572,11 @@
     function charSimulationHtml(weapon, props) {
         var main = (weapon && weapon.main_property) || {};
         var sub = (weapon && weapon.sub_property) || {};
-        var base = Math.round(panelNum(main.final_value));
-        var subType = sub.property_type || 'none';
-        var subValue = PERCENT_PROPS[subType] ? panelPercent(sub.final_value) : panelNum(sub.final_value);
+        var base = Math.round(panelValueOf(main.property_type, panelPropRaw(main)));
+        var subType = panelPropKey(sub.property_type) || 'none';
+        var subValue = PERCENT_PROPS[subType]
+            ? panelPercentOf(subType, panelPropRaw(sub))
+            : panelValueOf(subType, panelPropRaw(sub));
         return '<div class="char-sim"><h4>换武器模拟</h4>'
             + '<p class="panel-desc">官方只提供已装备武器；输入新武器满级基础攻击与副属性，估算面板变化。</p>'
             + '<div class="char-sim-grid">'
@@ -3518,7 +3610,8 @@
         function refresh() {
             var detail = charPanelState.detail || {};
             var weapon = detail.weapon || {};
-            var currentBase = panelNum((weapon.main_property || {}).final_value);
+            var currentBase = panelValueOf((weapon.main_property || {}).property_type,
+                panelPropRaw(weapon.main_property));
             var newBase = panelNum(baseInput.value);
             var type = typeInput.value;
             var value = panelNum(valueInput.value);
