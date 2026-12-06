@@ -3115,9 +3115,14 @@
 
     /* ---------------- 角色面板 / 已装备圣遗物 ---------------- */
 
-    var charPanelState = { list: null, avatarId: null, detail: null };
+    var charPanelState = { list: null, avatarId: null, detail: null, scoreMode: 'cv' };
     var PANEL_TARGET_DEFAULT = { cr: 60, cd: 120, atk: 100, er: 120, em: 100 };
+    /** 生命 / 防御主词条角色，用于综合评分与毕业目标换用对应百分比 */
+    var PANEL_HP_SCALERS = ['夜兰', '胡桃', '钟离', '那维莱特', '芙宁娜', '妮露', '珊瑚宫心海', '白术',
+        '迪奥娜', '多莉', '莱依拉', '瑶瑶', '托马', '坎蒂丝', '夏洛蒂', '夏沃蕾', '希格雯', '玛拉妮'];
+    var PANEL_DEF_SCALERS = ['阿贝多', '诺艾尔', '荒泷一斗', '云堇', '五郎', '千织', '希诺宁', '卡齐娜', '蓝砚'];
     var PROP_LABELS = {
+        FIGHT_PROP_BASE_ATTACK: '基础攻击力',
         FIGHT_PROP_HP: '生命值',
         FIGHT_PROP_ATTACK: '攻击力',
         FIGHT_PROP_DEFENSE: '防御力',
@@ -3155,6 +3160,7 @@
     };
     /** 新版角色详情把属性名换成数字 ID，这里映射回旧字段名 */
     var PANEL_PROP_KEYS_BY_ID = {
+        '4': 'FIGHT_PROP_BASE_ATTACK',
         '2': 'FIGHT_PROP_HP',
         '2000': 'FIGHT_PROP_HP',
         '3': 'FIGHT_PROP_HP_PERCENT',
@@ -3388,9 +3394,76 @@
         return 'sg_panel_target_' + storageUser() + '_' + profileGame() + '_' + avatarId;
     }
 
+    function panelCharName() {
+        var char = (charPanelState.list || []).filter(function (item) {
+            return item.id === charPanelState.avatarId;
+        })[0] || {};
+        var base = (charPanelState.detail || {}).base || {};
+        return char.name || base.name || '';
+    }
+
+    /** 角色主堆的属性：生命 / 防御 / 攻击 */
+    function panelScalingInfo() {
+        var name = panelCharName();
+        if (PANEL_HP_SCALERS.indexOf(name) >= 0) {
+            return { key: 'hp', prop: 'FIGHT_PROP_HP_PERCENT', label: '生命值%' };
+        }
+        if (PANEL_DEF_SCALERS.indexOf(name) >= 0) {
+            return { key: 'def', prop: 'FIGHT_PROP_DEFENSE_PERCENT', label: '防御力%' };
+        }
+        return { key: 'atk', prop: 'FIGHT_PROP_ATTACK_PERCENT', label: '攻击力%' };
+    }
+
+    /** 毕业目标模板：先按武器副属性，再按四件套效果微调 */
+    function panelTargetTemplate() {
+        var targets = Object.assign({}, PANEL_TARGET_DEFAULT);
+        var detail = charPanelState.detail || {};
+        var weapon = detail.weapon || {};
+        var subType = panelPropKey((weapon.sub_property || {}).property_type);
+        if (subType === 'FIGHT_PROP_CRITICAL') {
+            targets.cr = 70;
+            targets.cd = 140;
+        } else if (subType === 'FIGHT_PROP_CRITICAL_HURT') {
+            targets.cd = 160;
+        } else if (subType === 'FIGHT_PROP_ATTACK_PERCENT') {
+            targets.atk = 130;
+        } else if (subType === 'FIGHT_PROP_HP_PERCENT' || subType === 'FIGHT_PROP_DEFENSE_PERCENT') {
+            targets.atk = 120;
+        } else if (subType === 'FIGHT_PROP_CHARGE_EFFICIENCY') {
+            targets.er = 180;
+        } else if (subType === 'FIGHT_PROP_ELEMENT_MASTERY') {
+            targets.em = 200;
+        }
+
+        var counts = {};
+        (detail.relics || detail.reliquary_list || []).forEach(function (art) {
+            var setName = art && art.set && art.set.name;
+            if (setName) {
+                counts[setName] = (counts[setName] || 0) + 1;
+            }
+        });
+        var mainSet = Object.keys(counts).filter(function (name) {
+            return counts[name] >= 4;
+        })[0];
+        if (mainSet === '绝缘之旗印') {
+            targets.er = Math.max(targets.er, 200);
+            targets.atk = Math.max(targets.atk, 120);
+        } else if (mainSet === '冰风迷途的勇士' || mainSet === '逐影猎人') {
+            targets.cr = Math.min(targets.cr, 50);
+            targets.cd = Math.max(targets.cd, 150);
+        } else if (mainSet === '深林的记忆' || mainSet === '饰金之梦') {
+            targets.em = Math.max(targets.em, 200);
+        } else if (mainSet === '翠绿之影') {
+            targets.em = Math.max(targets.em, 150);
+        } else if (mainSet === '华馆梦醒形骸记') {
+            targets.atk = Math.min(targets.atk, 90);
+        }
+        return targets;
+    }
+
     function loadCharPanelTargets(avatarId) {
         var saved = safeParse(localStorage.getItem(charPanelTargetKey(avatarId))) || {};
-        return Object.assign({}, PANEL_TARGET_DEFAULT, saved);
+        return Object.assign({}, panelTargetTemplate(), saved);
     }
 
     function saveCharPanelTargets(avatarId, targets) {
@@ -3440,7 +3513,25 @@
         html += charSimulationHtml(weapon, props);
         box.innerHTML = html;
         bindCharPanelTargets(props);
+        bindCharScoreTabs();
         bindCharSimulation(props);
+    }
+
+    function bindCharScoreTabs() {
+        var box = $('#char-panel-detail');
+        if (!box) {
+            return;
+        }
+        Array.prototype.forEach.call(box.querySelectorAll('[data-score-mode]'), function (button) {
+            button.addEventListener('click', function () {
+                var mode = button.getAttribute('data-score-mode');
+                if (mode === charPanelState.scoreMode) {
+                    return;
+                }
+                charPanelState.scoreMode = mode;
+                renderCharacterDetail();
+            });
+        });
     }
 
     function charPanelStat(label, value) {
@@ -3477,15 +3568,16 @@
     }
 
     function charTargetsHtml(props, targets) {
+        var scale = panelScalingInfo();
         var rows = [
             { key: 'cr', label: '暴击率', current: panelPercent(props.FIGHT_PROP_CRITICAL), unit: '%' },
             { key: 'cd', label: '暴击伤害', current: panelPercent(props.FIGHT_PROP_CRITICAL_HURT), unit: '%' },
-            { key: 'atk', label: '攻击力%', current: panelPercent(props.FIGHT_PROP_ATTACK_PERCENT), unit: '%' },
+            { key: 'atk', label: scale.label, current: panelPercent(props[scale.prop]), unit: '%' },
             { key: 'er', label: '元素充能', current: panelPercent(props.FIGHT_PROP_CHARGE_EFFICIENCY), unit: '%' },
             { key: 'em', label: '元素精通', current: panelNum(props.FIGHT_PROP_ELEMENT_MASTERY), unit: '' }
         ];
         return '<div class="char-targets"><h4>毕业目标</h4>'
-            + '<p class="panel-desc">按当前角色保存；修改目标后立即显示差距，仅作为个人参考。</p>'
+            + '<p class="panel-desc">默认按当前武器与圣遗物套装生成模板，可自行修改并保存在本机。</p>'
             + rows.map(function (row) {
                 var target = panelNum(targets[row.key]);
                 var diff = target - row.current;
@@ -3511,10 +3603,11 @@
                 var key = input.getAttribute('data-char-target');
                 targets[key] = panelNum(input.value);
                 saveCharPanelTargets(charPanelState.avatarId, targets);
+                var scale = panelScalingInfo();
                 var currentMap = {
                     cr: panelPercent(props.FIGHT_PROP_CRITICAL),
                     cd: panelPercent(props.FIGHT_PROP_CRITICAL_HURT),
-                    atk: panelPercent(props.FIGHT_PROP_ATTACK_PERCENT),
+                    atk: panelPercent(props[scale.prop]),
                     er: panelPercent(props.FIGHT_PROP_CHARGE_EFFICIENCY),
                     em: panelNum(props.FIGHT_PROP_ELEMENT_MASTERY)
                 };
@@ -3529,23 +3622,68 @@
         });
     }
 
+    /** 单件圣遗物评分：双爆 / 综合（综合按角色主堆属性加权） */
+    function artifactScore(art, mode) {
+        var cr = 0;
+        var cd = 0;
+        var atk = 0;
+        var hp = 0;
+        var def = 0;
+        var er = 0;
+        var em = 0;
+        (art.sub_property_list || []).forEach(function (sub) {
+            var key = panelPropKey(sub.property_type);
+            var value = panelPercentOf(sub.property_type, panelPropRaw(sub));
+            if (key === 'FIGHT_PROP_CRITICAL') {
+                cr = value;
+            } else if (key === 'FIGHT_PROP_CRITICAL_HURT') {
+                cd = value;
+            } else if (key === 'FIGHT_PROP_ATTACK_PERCENT') {
+                atk = value;
+            } else if (key === 'FIGHT_PROP_HP_PERCENT') {
+                hp = value;
+            } else if (key === 'FIGHT_PROP_DEFENSE_PERCENT') {
+                def = value;
+            } else if (key === 'FIGHT_PROP_CHARGE_EFFICIENCY') {
+                er = value;
+            } else if (key === 'FIGHT_PROP_ELEMENT_MASTERY') {
+                em = panelValueOf(key, panelPropRaw(sub));
+            }
+        });
+        var cv = cr * 2 + cd;
+        if (mode === 'cv') {
+            return cv;
+        }
+        var scale = panelScalingInfo().key;
+        var mainPct = scale === 'hp' ? hp : (scale === 'def' ? def : atk);
+        return cv + mainPct * 1.33 + er * 0.5 + em * 0.33;
+    }
+
     function charArtifactsHtml(artifacts, props) {
+        var scale = panelScalingInfo();
+        var mode = charPanelState.scoreMode || 'cv';
+        var isCv = mode === 'cv';
+        var scoreName = isCv ? '双爆' : '综合';
+        var tabs = '<div class="char-score-tabs">'
+            + '<button type="button" class="btn btn-sm ' + (isCv ? 'btn-primary' : 'btn-outline')
+            + '" data-score-mode="cv">双爆</button>'
+            + '<button type="button" class="btn btn-sm ' + (!isCv ? 'btn-primary' : 'btn-outline')
+            + '" data-score-mode="overall">综合评分</button>'
+            + '</div>';
+        var desc = isCv
+            ? '双爆分 = 暴击率 × 2 + 暴击伤害。'
+            : '综合分 = 双爆 + ' + scale.label + ' × 1.33 + 元素充能 × 0.5 + 元素精通 × 0.33（仅供参考）。';
         if (!artifacts || !artifacts.length) {
-            return '<div class="char-artifacts"><h4>已装备圣遗物</h4>'
-                + '<p class="panel-desc">该角色没有可展示的圣遗物，或接口未返回。</p></div>';
+            return '<div class="char-artifacts"><div class="char-artifacts-head"><h4>已装备圣遗物</h4>'
+                + tabs + '</div><p class="panel-desc">该角色没有可展示的圣遗物，或接口未返回。</p></div>';
         }
         var slots = { 1: '生之花', 2: '死之羽', 3: '时之沙', 4: '空之杯', 5: '理之冠' };
+        var total = 0;
         var cards = artifacts.map(function (art) {
             var main = art.main_property || {};
             var subs = art.sub_property_list || [];
-            var cv = 0;
-            subs.forEach(function (sub) {
-                if (panelPropKey(sub.property_type) === 'FIGHT_PROP_CRITICAL') {
-                    cv += panelPercentOf(sub.property_type, panelPropRaw(sub)) * 2;
-                } else if (panelPropKey(sub.property_type) === 'FIGHT_PROP_CRITICAL_HURT') {
-                    cv += panelPercentOf(sub.property_type, panelPropRaw(sub));
-                }
-            });
+            var score = artifactScore(art, mode);
+            total += score;
             return '<div class="char-artifact">'
                 + '<div class="char-artifact-head">'
                 + '<strong>' + esc(art.name || '圣遗物') + '</strong>'
@@ -3562,76 +3700,128 @@
                 }).join('')
                 + '</div>'
                 + '<div class="char-artifact-foot"><span>Lv.' + esc(String(art.level || 0))
-                + '</span><b>双爆 ' + cv.toFixed(1) + '</b></div>'
+                + '</span><b>' + scoreName + ' ' + score.toFixed(1) + '</b></div>'
                 + '</div>';
         }).join('');
-        return '<div class="char-artifacts"><h4>已装备圣遗物</h4>'
-            + '<div class="char-artifact-grid">' + cards + '</div></div>';
+        return '<div class="char-artifacts"><div class="char-artifacts-head"><h4>已装备圣遗物</h4>'
+            + tabs + '</div>'
+            + '<p class="panel-desc">' + esc(desc) + '</p>'
+            + '<div class="char-artifact-grid">' + cards + '</div>'
+            + '<div class="char-artifact-total">' + artifacts.length + ' 件合计 · '
+            + scoreName + ' <strong>' + total.toFixed(1) + '</strong></div></div>';
+    }
+
+    function weaponStatsOf(name) {
+        var data = (window.SG_WEAPON_STATS || {}).genshin || {};
+        return data[name] || null;
+    }
+
+    function charWeaponType(weapon) {
+        var char = (charPanelState.list || []).filter(function (item) {
+            return item.id === charPanelState.avatarId;
+        })[0] || {};
+        return Number(char.weapon_type || (weapon && weapon.type) || 0);
+    }
+
+    function weaponOptionsHtml(currentName, weaponType) {
+        var data = (window.SG_WEAPON_STATS || {}).genshin || {};
+        var names = Object.keys(data).filter(function (name) {
+            return !weaponType || data[name].t === weaponType;
+        }).sort(function (a, b) {
+            return data[b].r - data[a].r || a.localeCompare(b, 'zh');
+        });
+        if (currentName && names.indexOf(currentName) < 0) {
+            names.unshift(currentName);
+        }
+        return names.map(function (name) {
+            var item = data[name];
+            var label = item
+                ? name + ' · ' + item.r + '★ · 攻击 ' + item.atk
+                : name;
+            return '<option value="' + esc(name) + '"' + (name === currentName ? ' selected' : '') + '>'
+                + esc(label) + '</option>';
+        }).join('');
     }
 
     function charSimulationHtml(weapon, props) {
-        var main = (weapon && weapon.main_property) || {};
-        var sub = (weapon && weapon.sub_property) || {};
-        var base = Math.round(panelValueOf(main.property_type, panelPropRaw(main)));
-        var subType = panelPropKey(sub.property_type) || 'none';
-        var subValue = PERCENT_PROPS[subType]
-            ? panelPercentOf(subType, panelPropRaw(sub))
-            : panelValueOf(subType, panelPropRaw(sub));
+        var name = (weapon && weapon.name) || '';
         return '<div class="char-sim"><h4>换武器模拟</h4>'
-            + '<p class="panel-desc">官方只提供已装备武器；输入新武器满级基础攻击与副属性，估算面板变化。</p>'
+            + '<p class="panel-desc">选择同类型武器，自动使用该武器 90 级基础攻击与副属性估算面板变化。</p>'
             + '<div class="char-sim-grid">'
-            + '<label class="field"><span>新武器基础攻击</span>'
-            + '<input id="char-sim-base" type="number" value="' + base + '"/></label>'
-            + '<label class="field"><span>新武器副属性</span>'
-            + '<select id="char-sim-type">'
-            + '<option value="none">无</option>'
-            + '<option value="cr"' + (subType === 'FIGHT_PROP_CRITICAL' ? ' selected' : '') + '>暴击率</option>'
-            + '<option value="cd"' + (subType === 'FIGHT_PROP_CRITICAL_HURT' ? ' selected' : '') + '>暴击伤害</option>'
-            + '<option value="atk"' + (subType === 'FIGHT_PROP_ATTACK_PERCENT' ? ' selected' : '') + '>攻击力%</option>'
-            + '<option value="er"' + (subType === 'FIGHT_PROP_CHARGE_EFFICIENCY' ? ' selected' : '') + '>元素充能</option>'
-            + '<option value="em"' + (subType === 'FIGHT_PROP_ELEMENT_MASTERY' ? ' selected' : '') + '>元素精通</option>'
-            + '</select></label>'
-            + '<label class="field"><span>副属性数值</span>'
-            + '<input id="char-sim-value" type="number" step="0.1" value="'
-            + subValue.toFixed(1) + '"/></label>'
+            + '<label class="field field-full"><span>模拟武器</span>'
+            + '<select id="char-sim-weapon">' + weaponOptionsHtml(name, charWeaponType(weapon)) + '</select>'
+            + '</label>'
             + '</div>'
+            + '<p class="char-sim-current" id="char-sim-current"></p>'
             + '<div id="char-sim-result" class="char-sim-result"></div>'
             + '</div>';
     }
 
     function bindCharSimulation(props) {
-        var baseInput = $('#char-sim-base');
-        var typeInput = $('#char-sim-type');
-        var valueInput = $('#char-sim-value');
+        var select = $('#char-sim-weapon');
         var out = $('#char-sim-result');
-        if (!baseInput || !typeInput || !valueInput || !out) {
+        var info = $('#char-sim-current');
+        if (!select || !out) {
             return;
         }
+        var detail = charPanelState.detail || {};
+        var weapon = detail.weapon || {};
+        var currentBase = panelValueOf((weapon.main_property || {}).property_type,
+            panelPropRaw(weapon.main_property));
+        var curSub = weapon.sub_property || {};
+        var curType = panelPropKey(curSub.property_type);
+        var curValue = PERCENT_PROPS[curType]
+            ? panelPercentOf(curType, panelPropRaw(curSub))
+            : panelValueOf(curType, panelPropRaw(curSub));
+
+        function subText(type, value) {
+            if (!type) {
+                return '';
+            }
+            var label = PROP_LABELS[type] || panelPropLabel(type);
+            return label + ' ' + (PERCENT_PROPS[type] ? value.toFixed(1) + '%' : value.toFixed(0));
+        }
+
         function refresh() {
-            var detail = charPanelState.detail || {};
-            var weapon = detail.weapon || {};
-            var currentBase = panelValueOf((weapon.main_property || {}).property_type,
-                panelPropRaw(weapon.main_property));
-            var newBase = panelNum(baseInput.value);
-            var type = typeInput.value;
-            var value = panelNum(valueInput.value);
+            var picked = weaponStatsOf(select.value);
+            var newBase = picked ? picked.atk : currentBase;
+            var newType = picked ? panelPropKey(picked.s) : curType;
+            var newValue = picked
+                ? (PERCENT_PROPS[newType] ? picked.v * 100 : picked.v)
+                : curValue;
+            if (info) {
+                info.textContent = picked
+                    ? '基础攻击 ' + picked.atk + ' · ' + (subText(newType, newValue) || '无副属性')
+                    : '该武器暂无 90 级数据，按当前武器估算';
+            }
             var atk = panelNum(props.FIGHT_PROP_ATTACK) - currentBase + newBase;
             var cr = panelPercent(props.FIGHT_PROP_CRITICAL);
             var cd = panelPercent(props.FIGHT_PROP_CRITICAL_HURT);
             var er = panelPercent(props.FIGHT_PROP_CHARGE_EFFICIENCY);
             var em = panelNum(props.FIGHT_PROP_ELEMENT_MASTERY);
             var atkPct = panelPercent(props.FIGHT_PROP_ATTACK_PERCENT);
-            if (type === 'cr') {
-                cr += value;
-            } else if (type === 'cd') {
-                cd += value;
-            } else if (type === 'er') {
-                er += value;
-            } else if (type === 'em') {
-                em += value;
-            } else if (type === 'atk') {
-                atkPct += value;
-                atk = atk * (1 + value / 100);
+            // 先去掉当前武器副属性，再叠加新武器副属性
+            if (curType === 'FIGHT_PROP_CRITICAL') {
+                cr -= curValue;
+            } else if (curType === 'FIGHT_PROP_CRITICAL_HURT') {
+                cd -= curValue;
+            } else if (curType === 'FIGHT_PROP_ATTACK_PERCENT') {
+                atkPct -= curValue;
+            } else if (curType === 'FIGHT_PROP_CHARGE_EFFICIENCY') {
+                er -= curValue;
+            } else if (curType === 'FIGHT_PROP_ELEMENT_MASTERY') {
+                em -= curValue;
+            }
+            if (newType === 'FIGHT_PROP_CRITICAL') {
+                cr += newValue;
+            } else if (newType === 'FIGHT_PROP_CRITICAL_HURT') {
+                cd += newValue;
+            } else if (newType === 'FIGHT_PROP_ATTACK_PERCENT') {
+                atkPct += newValue;
+            } else if (newType === 'FIGHT_PROP_CHARGE_EFFICIENCY') {
+                er += newValue;
+            } else if (newType === 'FIGHT_PROP_ELEMENT_MASTERY') {
+                em += newValue;
             }
             out.innerHTML = '模拟面板：攻击力 <strong>' + fmt(Math.round(atk))
                 + '</strong> · 暴击率 <strong>' + cr.toFixed(1) + '%</strong>'
@@ -3640,10 +3830,7 @@
                 + ' · 精通 <strong>' + fmt(Math.round(em)) + '</strong>'
                 + (atkPct > 0 ? ' · 攻击力% <strong>' + atkPct.toFixed(1) + '%</strong>' : '');
         }
-        [baseInput, typeInput, valueInput].forEach(function (el) {
-            el.addEventListener('input', refresh);
-            el.addEventListener('change', refresh);
-        });
+        select.addEventListener('change', refresh);
         refresh();
     }
 
