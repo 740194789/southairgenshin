@@ -7445,6 +7445,7 @@
     function ownedSnapshotFor(base, uid) {
         var data = loadOwnedDataByProfile(base, uid);
         data.ocr = loadOcrOwnedByProfile(base, uid);
+        data.sync = loadSyncedOwnedByProfile(base, uid);
         return data;
     }
 
@@ -7502,31 +7503,57 @@
             localStorage.setItem(profileStorageKey('owned', profile.base, profile.uid), JSON.stringify(data));
 
             var ocrIncoming = incoming.ocr && typeof incoming.ocr === 'object' ? incoming.ocr : null;
-            if (!ocrIncoming) {
+            if (ocrIncoming) {
+                var ocrBase = mode !== 'replace' ? loadOcrOwnedByProfile(profile.base, profile.uid) : null;
+                var ocrData = {
+                    characters4: {},
+                    characters5: {},
+                    weapons5: {}
+                };
+                ['characters4', 'characters5', 'weapons5'].forEach(function (key) {
+                    if (ocrBase) {
+                        Object.keys(ocrBase[key] || {}).forEach(function (name) {
+                            ocrData[key][name] = ocrBase[key][name];
+                        });
+                    }
+                    var source = ocrIncoming[key] || {};
+                    Object.keys(source).forEach(function (name) {
+                        var rank = Math.floor(Number(source[name]));
+                        if (isFinite(rank) && rank >= 0) {
+                            ocrData[key][name] = rank;
+                        }
+                    });
+                });
+                localStorage.setItem(profileStorageKey('owned_ocr', profile.base, profile.uid),
+                    JSON.stringify(ocrData));
+            }
+
+            var syncIncoming = incoming.sync && typeof incoming.sync === 'object' ? incoming.sync : null;
+            if (!syncIncoming) {
                 return;
             }
-            var ocrBase = mode !== 'replace' ? loadOcrOwnedByProfile(profile.base, profile.uid) : null;
-            var ocrData = {
+            var syncBase = mode !== 'replace' ? loadSyncedOwnedByProfile(profile.base, profile.uid) : null;
+            var syncData = {
                 characters4: {},
                 characters5: {},
                 weapons5: {}
             };
             ['characters4', 'characters5', 'weapons5'].forEach(function (key) {
-                if (ocrBase) {
-                    Object.keys(ocrBase[key] || {}).forEach(function (name) {
-                        ocrData[key][name] = ocrBase[key][name];
+                if (syncBase) {
+                    Object.keys(syncBase[key] || {}).forEach(function (name) {
+                        syncData[key][name] = syncBase[key][name];
                     });
                 }
-                var source = ocrIncoming[key] || {};
+                var source = syncIncoming[key] || {};
                 Object.keys(source).forEach(function (name) {
                     var rank = Math.floor(Number(source[name]));
                     if (isFinite(rank) && rank >= 0) {
-                        ocrData[key][name] = rank;
+                        syncData[key][name] = rank;
                     }
                 });
             });
-            localStorage.setItem(profileStorageKey('owned_ocr', profile.base, profile.uid),
-                JSON.stringify(ocrData));
+            localStorage.setItem(profileStorageKey('owned_sync', profile.base, profile.uid),
+                JSON.stringify(syncData));
         });
     }
 
@@ -7570,6 +7597,40 @@
 
     function saveOcrOwned(data) {
         saveOcrOwnedFor(state.game, data);
+    }
+
+    /* ---------------- 收藏：米游社同步数据（命座 / 精炼，独立于手动补充） ---------------- */
+
+    function legacySyncedKey(base) {
+        return 'sg_owned_sync_' + storageUser() + '_' + base;
+    }
+
+    function loadSyncedOwnedByProfile(base, uid) {
+        var key = profileStorageKey('owned_sync', base, uid);
+        var raw = safeParse(localStorage.getItem(key));
+        if (!raw && !uid) {
+            raw = safeParse(localStorage.getItem(legacySyncedKey(base)));
+            if (raw) {
+                localStorage.setItem(key, JSON.stringify(raw));
+            }
+        }
+        raw = raw || {};
+        return {
+            characters4: raw.characters4 || {},
+            characters5: raw.characters5 || {},
+            weapons5: raw.weapons5 || {}
+        };
+    }
+
+    function loadSyncedOwned() {
+        var profile = activeProfileOf(state.game);
+        return loadSyncedOwnedByProfile(profile.base, profile.uid);
+    }
+
+    function saveSyncedOwned(data) {
+        var profile = activeProfileOf(state.game);
+        localStorage.setItem(profileStorageKey('owned_sync', profile.base, profile.uid),
+            JSON.stringify(data));
     }
 
     var OCR_CN_DIGITS = { '一': 1, '二': 2, '三': 3, '四': 4, '五': 5, '六': 6 };
@@ -8012,21 +8073,36 @@
         return '';
     }
 
-    function collectionCardHtml(game, sectionKey, kind, name, copies, manual, iconMap, rarity, ocrRank) {
+    function collectionCardHtml(game, sectionKey, kind, name, copies, manual, syncedRank,
+                                 iconMap, rarity, ocrRank, gachaCount) {
         var icon = iconMap[name] || '';
         var scanned = ocrRank !== null && ocrRank !== undefined && isFinite(Number(ocrRank));
-        var badge;
-        var sub;
-        if (kind === 'character') {
-            badge = 'C' + (scanned
+        var synced = syncedRank !== null && syncedRank !== undefined && isFinite(Number(syncedRank));
+        var stock = Math.max(0, Number(copies) || 0);
+        var pulled = Math.max(0, Number(gachaCount) || 0);
+        var rank;
+        var source;
+        if (scanned) {
+            rank = kind === 'character'
                 ? Math.min(6, Math.max(0, Math.floor(Number(ocrRank))))
-                : Math.min(6, Math.max(0, copies - 1)));
-            sub = scanned ? '识图确认' : '共 ' + copies + ' 份';
+                : Math.min(5, Math.max(1, Math.floor(Number(ocrRank))));
+            source = '识图确认';
+        } else if (synced) {
+            rank = kind === 'character'
+                ? Math.min(6, Math.max(0, Math.floor(Number(syncedRank))))
+                : Math.min(5, Math.max(1, Math.floor(Number(syncedRank))));
+            source = '米游社同步';
+        } else if (stock > 0) {
+            rank = kind === 'character' ? Math.min(6, stock - 1) : Math.min(5, stock);
+            source = '抽卡 ' + stock + (kind === 'character' ? ' 份' : ' 把');
         } else {
-            badge = 'R' + (scanned
-                ? Math.min(5, Math.max(1, Math.floor(Number(ocrRank))))
-                : Math.min(5, Math.max(1, copies)));
-            sub = scanned ? '识图确认' : '共 ' + copies + ' 把';
+            rank = kind === 'character' ? 0 : 1;
+            source = '未拥有';
+        }
+        var badge = (kind === 'character' ? 'C' : 'R') + rank;
+        var sub = source;
+        if (pulled > 0 && (scanned || synced)) {
+            sub += ' · 抽卡 ' + pulled + (kind === 'character' ? ' 份' : ' 把');
         }
         return '<div class="collection-card rarity-' + rarity + '">'
             + '<div class="collection-icon"><span>' + esc(name.charAt(0)) + '</span>'
@@ -8034,10 +8110,14 @@
             + '</div>'
             + '<div class="collection-name" title="' + esc(name) + '">' + esc(name) + '</div>'
             + '<div class="collection-meta"><span class="collection-rank">' + badge + '</span>'
-            + '<span>' + sub + '</span></div>'
+            + '<span>' + esc(sub) + '</span></div>'
             + (scanned
                 ? '<button class="collection-ocr-chip" type="button" title="长按清除识图记录" data-section="'
                     + esc(sectionKey) + '" data-name="' + esc(name) + '">识图 ' + badge + '</button>'
+                : '')
+            + (synced
+                ? '<button class="collection-sync-chip" type="button" title="长按清除米游社同步记录" data-section="'
+                    + esc(sectionKey) + '" data-name="' + esc(name) + '">米游社 ' + badge + '</button>'
                 : '')
             + (manual > 0
                 ? '<button class="collection-manual-chip" type="button" title="长按清除手动补充" data-section="'
@@ -8046,7 +8126,7 @@
             + '</div>';
     }
 
-    function collectionSectionsHtml(game, items, owned, g, ocr) {
+    function collectionSectionsHtml(game, items, owned, synced, g, ocr) {
         var defs = collectionDefs(g);
         var avatarMap = (window.SG_AVATARS || {})[game] || {};
         var weaponMap = (window.SG_WEAPON_ICONS || {})[game] || {};
@@ -8102,11 +8182,28 @@
                     sections[def.key].push({ name: name, count: 0, manual: 0, ocrRank: rank });
                 }
             });
+            var syncMap = (synced && synced[def.key]) || {};
+            Object.keys(syncMap).forEach(function (name) {
+                var rank = Math.floor(Number(syncMap[name]));
+                if (!isFinite(rank) || rank < 0) {
+                    return;
+                }
+                var existing = sections[def.key].filter(function (entry) {
+                    return entry.name === name;
+                })[0];
+                if (existing) {
+                    existing.syncRank = rank;
+                } else {
+                    sections[def.key].push({ name: name, count: 0, manual: 0, syncRank: rank });
+                }
+            });
             sections[def.key].sort(function (a, b) {
-                var totalA = a.count + a.manual;
-                var totalB = b.count + b.manual;
-                if (totalA !== totalB) {
-                    return totalB - totalA;
+                var rankA = a.ocrRank !== undefined ? a.ocrRank
+                    : (a.syncRank !== undefined ? a.syncRank : a.count + a.manual);
+                var rankB = b.ocrRank !== undefined ? b.ocrRank
+                    : (b.syncRank !== undefined ? b.syncRank : b.count + b.manual);
+                if (rankA !== rankB) {
+                    return rankB - rankA;
                 }
                 return a.name.localeCompare(b.name, 'zh-CN');
             });
@@ -8117,7 +8214,7 @@
             var cards = sections[def.key].map(function (entry) {
                 var copies = entry.count + entry.manual;
                 return collectionCardHtml(game, def.key, def.kind, entry.name, copies,
-                    entry.manual, iconMap, def.rarity, entry.ocrRank);
+                    entry.manual, entry.syncRank, iconMap, def.rarity, entry.ocrRank, entry.count);
             }).join('');
             return '<section class="panel collection-panel">'
                 + '<h3>' + esc(def.title) + '<span class="pool-tag">' + sections[def.key].length + '</span></h3>'
@@ -8223,7 +8320,9 @@
             if (!list.length) {
                 throw new Error('米游社没有返回角色数据');
             }
-            var owned = loadOwnedData();
+            var synced = loadSyncedOwned();
+            var manual = loadOwnedData();
+            var manualChanged = false;
             var weaponNames = nameLists('genshin').weapons;
             var characters = 0;
             var weapons = 0;
@@ -8241,7 +8340,12 @@
                 var section = four ? 'characters4' : 'characters5';
                 var constellation = Number(info.actived_constellation_num);
                 if (!isNaN(constellation)) {
-                    owned[section][name] = Math.max(0, Math.min(6, constellation));
+                    synced[section][name] = Math.max(0, Math.min(6, constellation));
+                    // 官方数据已覆盖同名手动记录，避免重复展示
+                    if (manual[section] && manual[section][name] !== undefined) {
+                        delete manual[section][name];
+                        manualChanged = true;
+                    }
                     characters++;
                 }
                 var weapon = item.weapon || info.weapon;
@@ -8249,12 +8353,19 @@
                         && (Number(weapon.rarity) === 5 || weaponNames.indexOf(weapon.name) >= 0)) {
                     var affix = Number(weapon.affix_level);
                     if (!isNaN(affix)) {
-                        owned.weapons5[weapon.name] = Math.max(1, Math.min(5, affix));
+                        synced.weapons5[weapon.name] = Math.max(1, Math.min(5, affix));
+                        if (manual.weapons5[weapon.name] !== undefined) {
+                            delete manual.weapons5[weapon.name];
+                            manualChanged = true;
+                        }
                         weapons++;
                     }
                 }
             });
-            saveOwnedData(owned);
+            if (manualChanged) {
+                saveOwnedData(manual);
+            }
+            saveSyncedOwned(synced);
             toast('同步完成：角色 ' + characters + ' 名，已装备五星武器 ' + weapons + ' 把'
                 + (weapons ? '' : '（未装备的武器米游社不返回精炼）'));
             loadCollection();
@@ -8273,6 +8384,7 @@
         return api('/api/wishes/collection').then(function (items) {
             var owned = loadOwnedData();
             var ocr = loadOcrOwned();
+            var synced = loadSyncedOwned();
             el.innerHTML =
                 '<div class="page-head">'
                 + '<div><p class="eyebrow">Collection</p><h2>收藏图鉴</h2>'
@@ -8287,7 +8399,7 @@
                     : '')
                 + '<button class="btn btn-primary" id="collection-enter" type="button">+ 录入图鉴</button>'
                 + '</div></div>'
-                + collectionSectionsHtml(game, items || [], owned, g, ocr)
+                + collectionSectionsHtml(game, items || [], owned, synced, g, ocr)
                 + '<p class="foot-tip">手动补充与识图记录保存在本机浏览器，已随全量备份一起导出 / 导入；'
                 + '长按「手动 +N」或「识图 C/R」标签才会清除，抽卡记录会随导入自动更新。</p>';
 
@@ -8336,6 +8448,19 @@
                 loadCollection();
             }
 
+            function removeSynced(section, name) {
+                if (!window.confirm('清除「' + name + '」的米游社同步记录？')) {
+                    return;
+                }
+                var data = loadSyncedOwned();
+                if (data[section]) {
+                    delete data[section][name];
+                }
+                saveSyncedOwned(data);
+                toast('已清除 ' + name + ' 的米游社同步记录');
+                loadCollection();
+            }
+
             function bindLongPress(selector, handler) {
                 $$(selector, el).forEach(function (btn) {
                     var timer = null;
@@ -8360,6 +8485,7 @@
 
             bindLongPress('.collection-manual-chip', removeOwned);
             bindLongPress('.collection-ocr-chip', removeOcr);
+            bindLongPress('.collection-sync-chip', removeSynced);
         }).catch(function (err) {
             el.innerHTML = errorHtml(err);
         });
