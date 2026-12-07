@@ -43,11 +43,17 @@ public class MihoyoApiClient {
     private static final String DEVICE_FP_URL = "https://public-data-api.mihoyo.com/device-fp/api/getFp";
     private static final String CARD_API = "/game_record/app/card/wapi";
     private static final String DAILY_NOTE_PATH = "/game_record/app/genshin/api/dailyNote";
-    /** 人机验证声明的目标接口，参考 H5 战绩工具使用完整地址 */
-    private static final String CHALLENGE_PATH =
-            "https://api-takumi-record.mihoyo.com/game_record/genshin/api/dailyNote";
-    private static final String CHALLENGE_PATH_STARRAIL =
-            "https://api-takumi-record.mihoyo.com/game_record/app/hkrpg/api/note";
+    /** 人机验证声明的目标接口：与业务请求同一路径（相对路径） */
+    private static final String CHALLENGE_PATH = "/game_record/app/genshin/api/dailyNote";
+    private static final String CHALLENGE_PATH_STARRAIL = "/game_record/app/hkrpg/api/note";
+    /** 便笺组件接口：被风控（5003 / 1034）时的免验证兜底，只需要 stoken */
+    private static final String WIDGET_PATH = "/game_record/app/genshin/aapi/widget/v2?game_id=2";
+    private static final String WIDGET_SALT = "t0qEgfub6cvueAPgR5m9aQWWVciEer7v";
+    /** 验证 / 组件接口使用的移动端版本与 UA，与战绩网页端不同 */
+    private static final String MOBILE_APP_VERSION = "2.112.0";
+    private static final String MOBILE_USER_AGENT =
+            "Mozilla/5.0 (Linux; Android 12; Unspecified Device) AppleWebKit/537.36 "
+                    + "(KHTML, like Gecko) Version/4.0 Chrome/103.0.5060.129 Mobile Safari/537.36 miHoYoBBS/2.112.0";
     /** 签到接口使用独立盐值与旧式 DS（不含 body / query） */
     private static final String SIGN_DS_SALT = "9nQiU3AV0rJSIBWgdynfoGMGKaklfbM7";
     private static final char[] RANDOM_CHARS =
@@ -55,8 +61,6 @@ public class MihoyoApiClient {
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private final Map<String, String> deviceFpCache = new ConcurrentHashMap<>();
-    /** 最近一次业务请求返回的 x-trace-id：申请 / 提交人机验证时作为 x-rpc-challenge_trace 带上 */
-    private final Map<String, String> traceCache = new ConcurrentHashMap<>();
 
     private final MihoyoProperties properties;
     private final ObjectMapper objectMapper;
@@ -90,6 +94,57 @@ public class MihoyoApiClient {
         JsonNode root = exchange(HttpMethod.GET, url, query, null, cookie, game, WEB_REFERER, challenge, false);
         ensureOk(root);
         return root.path("data");
+    }
+
+    /**
+     * 便笺组件接口：被风控（5003 / 1034）时的免验证兜底。
+     *
+     * <p>只需要 Cookie 里的 stoken / stuid（扫码登录会写入），不触发人机验证；
+     * 返回结构与便笺 data 基本一致。缺少 stoken 或接口失败时返回 null。</p>
+     */
+    public JsonNode dailyNoteWidget(String cookie) {
+        String widgetCookie = widgetCookie(cookie);
+        if (widgetCookie.isEmpty()) {
+            return null;
+        }
+        String query = "game_id=2";
+        String url = properties.getRecordBase() + WIDGET_PATH;
+        HttpHeaders headers = new HttpHeaders();
+        headers.set("Cookie", widgetCookie);
+        headers.set("User-Agent", MOBILE_USER_AGENT);
+        headers.set("Referer", WEB_REFERER);
+        headers.set("Origin", "https://webstatic.mihoyo.com");
+        headers.set("Accept", "application/json, text/plain, */*");
+        headers.set("Accept-Language", "zh-CN,zh;q=0.9,en-US;q=0.8,en;q=0.7");
+        headers.set("X-Requested-With", "com.mihoyo.hyperion");
+        headers.set("DS", widgetDs(query));
+        headers.set("x-rpc-app_version", MOBILE_APP_VERSION);
+        headers.set("x-rpc-client_type", String.valueOf(properties.getClientType()));
+        headers.set("x-rpc-device_id", deviceId(cookie));
+        String deviceFp = deviceFp(cookie);
+        if (!deviceFp.isEmpty()) {
+            headers.set("x-rpc-device_fp", deviceFp);
+            headers.set("x-rpc-device_name", "PC");
+            headers.set("x-rpc-sys_version", "13");
+        }
+        headers.set("x-rpc-channel", "miyousheluodi");
+
+        HttpEntity<String> entity = new HttpEntity<>(headers);
+        String response;
+        try {
+            response = restTemplate.exchange(java.net.URI.create(url), HttpMethod.GET,
+                    entity, String.class).getBody();
+        } catch (RestClientResponseException e) {
+            response = e.getResponseBodyAsString();
+        } catch (Exception e) {
+            return null;
+        }
+        JsonNode root = tryParse(response);
+        if (root == null || root.path("retcode").asInt(-1) != 0) {
+            return null;
+        }
+        JsonNode data = root.path("data");
+        return data.isObject() ? data : null;
     }
 
     /**
@@ -420,14 +475,6 @@ public class MihoyoApiClient {
         return GameType.isStarRail(game) ? CHALLENGE_PATH_STARRAIL : CHALLENGE_PATH;
     }
 
-    /** 记录业务请求的 x-trace-id，验证请求会带上它降低被风控判无效的概率 */
-    private void rememberTrace(String cookie, String trace) {
-        if (trace == null || trace.trim().isEmpty()) {
-            return;
-        }
-        traceCache.put(deviceId(cookie), trace.trim());
-    }
-
     private void ensureOk(JsonNode root) {
         int retcode = root.path("retcode").asInt(-1);
         if (retcode != 0) {
@@ -457,11 +504,11 @@ public class MihoyoApiClient {
         headers.setContentType(MediaType.APPLICATION_JSON);
         headers.setAccept(Collections.singletonList(MediaType.APPLICATION_JSON));
         headers.set("Cookie", cookie);
-        headers.set("User-Agent", properties.getUserAgent());
+        headers.set("User-Agent", verifyMode > 0 ? MOBILE_USER_AGENT : properties.getUserAgent());
         headers.set("Referer", referer);
         headers.set("Origin", "https://webstatic.mihoyo.com");
         headers.set("DS", ds(query, body));
-        headers.set("x-rpc-app_version", properties.getAppVersion());
+        headers.set("x-rpc-app_version", verifyMode > 0 ? MOBILE_APP_VERSION : properties.getAppVersion());
         headers.set("x-rpc-client_type", String.valueOf(properties.getClientType()));
         // 设备 ID 必须稳定：每次请求都换 UUID 会被米游社判定为异常环境（5003）
         headers.set("x-rpc-device_id", deviceId(cookie));
@@ -472,17 +519,14 @@ public class MihoyoApiClient {
             headers.set("x-rpc-sys_version", "13");
         }
         headers.set("x-rpc-channel", "miyousheluodi");
-        // 验证请求只声明目标接口与上次请求的 trace；多余头（challenge_game / tool_version 等）
-        // 在部分账号上会让验证结果被判无效（10306）
+        // 验证请求按官方战绩工具的口径：相对路径 + challenge_game；失败再逐级去掉
         if (verifyMode > 0) {
+            headers.set("X-Requested-With", "com.mihoyo.hyperion");
             if (verifyMode <= 2) {
                 headers.set("x-rpc-challenge_path", challengePath(game));
             }
             if (verifyMode == 1) {
-                String trace = traceCache.get(deviceId(cookie));
-                if (trace != null && !trace.isEmpty()) {
-                    headers.set("x-rpc-challenge_trace", trace);
-                }
+                headers.set("x-rpc-challenge_game", "2");
             }
         }
         if (challenge != null && !challenge.isEmpty()) {
@@ -498,7 +542,6 @@ public class MihoyoApiClient {
             ResponseEntity<String> result = restTemplate.exchange(
                     java.net.URI.create(url), method, entity, String.class);
             response = result.getBody();
-            rememberTrace(cookie, result.getHeaders().getFirst("x-trace-id"));
         } catch (RestClientResponseException e) {
             // 米游社在 HTTP 4xx/5xx 时也会返回 JSON，尽量解析出 retcode
             String errorBody = e.getResponseBodyAsString();
@@ -598,6 +641,48 @@ public class MihoyoApiClient {
                 + "&b=" + (body == null ? "" : body)
                 + "&q=" + sortedQuery(query);
         return t + "," + r + "," + md5(raw);
+    }
+
+    /** 组件接口 DS：移动端盐值，签名不需要 body */
+    private String widgetDs(String query) {
+        long t = System.currentTimeMillis() / 1000;
+        String r = String.valueOf(100001 + RANDOM.nextInt(100000));
+        String raw = "salt=" + WIDGET_SALT
+                + "&t=" + t
+                + "&r=" + r
+                + "&b="
+                + "&q=" + sortedQuery(query);
+        return t + "," + r + "," + md5(raw);
+    }
+
+    /** 组件接口只认 stoken / mid / stuid，从完整 Cookie 中挑出来 */
+    private static String widgetCookie(String cookie) {
+        String stoken = cookieValue(cookie, "stoken");
+        if (stoken.isEmpty()) {
+            return "";
+        }
+        String mid = cookieValue(cookie, "mid");
+        if (mid.isEmpty()) {
+            mid = cookieValue(cookie, "account_mid_v2");
+        }
+        if (mid.isEmpty()) {
+            mid = cookieValue(cookie, "ltmid_v2");
+        }
+        String stuid = cookieValue(cookie, "stuid");
+        if (stuid.isEmpty()) {
+            stuid = cookieValue(cookie, "account_id");
+        }
+        if (stuid.isEmpty()) {
+            stuid = cookieValue(cookie, "ltuid_v2");
+        }
+        StringBuilder sb = new StringBuilder("stoken=").append(stoken);
+        if (!mid.isEmpty()) {
+            sb.append(";mid=").append(mid);
+        }
+        if (!stuid.isEmpty()) {
+            sb.append(";stuid=").append(stuid);
+        }
+        return sb.toString();
     }
 
     private static String sortedQuery(String query) {

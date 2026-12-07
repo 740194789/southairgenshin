@@ -109,7 +109,10 @@ public class MihoyoService {
             apiClient.dailyNote(type, uid, server, cookie, challengeOf(userId, type));
         } catch (MihoyoApiException e) {
             if (needsVerification(e.getRetcode())) {
-                risk = e;
+                // 组件接口可用时不需要人机验证，直接按绑定成功处理
+                if (GameType.isStarRail(type) || apiClient.dailyNoteWidget(cookie) == null) {
+                    risk = e;
+                }
             } else {
                 throw friendly(e);
             }
@@ -183,8 +186,8 @@ public class MihoyoService {
                 || validate == null || validate.trim().isEmpty()) {
             throw new BusinessException("验证参数不完整，请重新完成人机验证");
         }
-        String seccodeValue = seccode == null || seccode.trim().isEmpty()
-                ? validate.trim() + "|jordan" : seccode.trim();
+        // 官方战绩工具固定提交 validate|jordan，极验返回的 seccode 不直接用
+        String seccodeValue = validate.trim() + "|jordan";
         String token;
         try {
             token = apiClient.verifyVerification(cipher.decrypt(binding.getCookieCipher()),
@@ -228,7 +231,15 @@ public class MihoyoService {
             data = apiClient.dailyNote(type, binding.getUid(), binding.getServer(), cookie,
                     challengeOf(userId, type));
         } catch (MihoyoApiException e) {
-            throw friendly(e);
+            // 风控时先用组件接口兜底：只需要 stoken，不触发人机验证
+            JsonNode widget = null;
+            if (!GameType.isStarRail(type) && needsVerification(e.getRetcode())) {
+                widget = apiClient.dailyNoteWidget(cookie);
+            }
+            if (widget == null) {
+                throw friendly(e);
+            }
+            data = widget;
         }
         MihoyoNoteVO note = GameType.isStarRail(type)
                 ? buildStarRailNote(binding, data)
