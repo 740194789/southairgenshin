@@ -56,6 +56,9 @@ public class MihoyoApiClient {
                     + "(KHTML, like Gecko) Version/4.0 Chrome/103.0.5060.129 Mobile Safari/537.36 miHoYoBBS/2.112.0";
     /** 签到接口使用独立盐值与旧式 DS（不含 body / query） */
     private static final String SIGN_DS_SALT = "9nQiU3AV0rJSIBWgdynfoGMGKaklfbM7";
+    /** 签到沿用一直可用的版本与 UA，不与战绩接口的新版本混用 */
+    private static final String SIGN_APP_VERSION = "2.95.1";
+    private static final String SIGN_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) miHoYoBBS/2.95.1";
     private static final char[] RANDOM_CHARS =
             "0123456789abcdefghijklmnopqrstuvwxyz".toCharArray();
     private static final SecureRandom RANDOM = new SecureRandom();
@@ -569,11 +572,11 @@ public class MihoyoApiClient {
         headers.setContentType(MediaType.APPLICATION_JSON);
         headers.setAccept(Collections.singletonList(MediaType.APPLICATION_JSON));
         headers.set("Cookie", cookie);
-        headers.set("User-Agent", properties.getUserAgent());
+        headers.set("User-Agent", SIGN_USER_AGENT);
         headers.set("Referer", SIGN_REFERER);
         headers.set("X-Requested-With", "com.mihoyo.hyperion");
         headers.set("DS", signDs());
-        headers.set("x-rpc-app_version", properties.getAppVersion());
+        headers.set("x-rpc-app_version", SIGN_APP_VERSION);
         headers.set("x-rpc-client_type", String.valueOf(properties.getClientType()));
         headers.set("x-rpc-device_id", deviceId(cookie));
         String deviceFp = deviceFp(cookie);

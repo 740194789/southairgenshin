@@ -3197,6 +3197,7 @@
         '诺艾尔': targetProfile(['def', 'cr', 'cd', 'er'], { def: 2000, er: 130 }),
         '卡齐娜': targetProfile(['def', 'er'], { def: 2000, er: 150 }),
         '希诺宁': targetProfile(['def', 'er'], { def: 2500, er: 150 }),
+        '兹白': targetProfile(['def', 'cr', 'cd', 'er'], { def: 2400, cr: 60, cd: 120, er: 120 }),
         /* 高充能需求 */
         '雷电将军': targetProfile(['er', 'atk', 'cr', 'cd'], { er: 250, atk: 2000 }),
         '香菱': targetProfile(['er', 'atk', 'cr', 'cd'], { er: 220, atk: 1800, cr: 55, cd: 110 }),
@@ -3393,7 +3394,7 @@
         }
         box.innerHTML = '<div class="loading">正在读取角色列表…</div>';
         api('/api/mihoyo/characters' + (force ? '?force=true' : '')).then(function (data) {
-            var list = (data && (data.avatars || data.list)) || [];
+            var list = mergeAvatarList(data);
             charPanelState.list = list;
             if (!list.length) {
                 box.innerHTML = '<p class="empty">账号里还没有可展示的角色</p>';
@@ -3419,6 +3420,32 @@
         });
     }
 
+    /** 角色列表兼容 list / avatars 等字段，多个都在时按 id 合并，避免新版角色被旧字段截断 */
+    function mergeAvatarList(data) {
+        var groups = [];
+        ['list', 'avatars', 'avatar_list', 'character_list'].forEach(function (key) {
+            if (data && Array.isArray(data[key])) {
+                groups.push(data[key]);
+            }
+        });
+        if (!groups.length && Array.isArray(data)) {
+            groups.push(data);
+        }
+        var merged = [];
+        var seen = {};
+        groups.forEach(function (group) {
+            group.forEach(function (item) {
+                var id = item && item.id;
+                if (!id || seen[id]) {
+                    return;
+                }
+                seen[id] = 1;
+                merged.push(item);
+            });
+        });
+        return merged;
+    }
+
     function renderCharacterShell(box) {
         var list = (charPanelState.list || []).slice().sort(function (a, b) {
             return (b.level || 0) - (a.level || 0);
@@ -3430,7 +3457,7 @@
         }).join('');
         box.innerHTML = '<section class="panel char-panel">'
             + '<div class="char-panel-head">'
-            + '<h3>角色面板<span class="pool-tag">官方详情</span></h3>'
+            + '<h3>角色面板<span class="pool-tag">官方详情 · 共 ' + list.length + ' 位</span></h3>'
             + '<div class="char-panel-tools">'
             + '<label class="field char-picker"><span>选择角色</span>'
             + '<select id="char-panel-select">' + options + '</select></label>'
