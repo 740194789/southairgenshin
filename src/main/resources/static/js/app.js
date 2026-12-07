@@ -797,61 +797,6 @@
             + '</div>';
     }
 
-    /** 统计页内部分组：只显示当前分组，避免所有模块堆在一页。 */
-    var STATS_TABS = [
-        { key: 'resource', label: '资源' },
-        { key: 'character', label: '角色面板' }
-    ];
-
-    function statsTabsHtml(active) {
-        return '<div class="stats-tabs" id="stats-tabs" role="tablist">'
-            + STATS_TABS.map(function (tab) {
-                var on = tab.key === active;
-                return '<button class="stats-tab' + (on ? ' active' : '') + '" type="button"'
-                    + ' role="tab" data-stats-tab="' + tab.key + '"'
-                    + ' aria-selected="' + (on ? 'true' : 'false') + '">' + tab.label + '</button>';
-            }).join('') + '</div>';
-    }
-
-    function statsSection(key, active) {
-        return '<div class="stats-section" data-stats-section="' + key + '"'
-            + (key === active ? '' : ' hidden') + '>';
-    }
-
-    function applyStatsTab(key) {
-        var bar = $('#stats-tabs');
-        if (bar) {
-            Array.prototype.forEach.call(bar.querySelectorAll('[data-stats-tab]'), function (btn) {
-                var on = btn.getAttribute('data-stats-tab') === key;
-                btn.classList.toggle('active', on);
-                btn.setAttribute('aria-selected', on ? 'true' : 'false');
-            });
-        }
-        Array.prototype.forEach.call(
-            document.querySelectorAll('#view-stats [data-stats-section]'),
-            function (section) {
-                section.hidden = section.getAttribute('data-stats-section') !== key;
-            });
-        if (key === 'character') {
-            loadCharacterPanel();
-        }
-    }
-
-    function bindStatsTabs() {
-        var bar = $('#stats-tabs');
-        if (!bar) {
-            return;
-        }
-        bar.addEventListener('click', function (event) {
-            var btn = event.target.closest ? event.target.closest('[data-stats-tab]') : null;
-            if (!btn) {
-                return;
-            }
-            cache.statsTab = btn.getAttribute('data-stats-tab');
-            applyStatsTab(cache.statsTab);
-        });
-    }
-
     /* 桑多涅主题资源图标：瓷器白 / 银灰 / 猩红宝石质感，统一走内联 SVG */
     var TILE_ICONS = {
         gem: '<path d="M12 2.8l5.3 3.7 2 6.6L12 21.2 4.7 13.1l2-6.6z"/><path d="M12 2.8v18.4"/><path d="M6.7 6.5h10.6"/>',
@@ -1735,23 +1680,6 @@
                 bindExpectation(data);
             }
         });
-    }
-
-    function resourcePanelHtml() {
-        var g = gameConfig();
-        return '<section class="panel backup-panel">'
-            + '<h3>账号资源导入导出 · ' + esc(g.fullName) + '</h3>'
-            + '<p class="panel-desc">导出或导入当前游戏的账号资源（' + esc(g.currency) + '、'
-            + esc(g.credit) + '、' + esc(g.fateLimited) + '、' + esc(g.fateStandard)
-            + '）。抽卡记录请在「抽卡」页导入导出，全量备份请到「设置」页。</p>'
-            + '<div class="panel-actions">'
-            + '<button class="btn btn-primary" id="resource-export-csv" type="button">导出 CSV</button>'
-            + '<button class="btn btn-outline" id="resource-export-json" type="button">导出 JSON</button>'
-            + '<button class="btn btn-text" id="resource-template" type="button">下载导入模板</button>'
-            + '<button class="btn btn-outline" id="resource-import" type="button">导入资源</button>'
-            + '<input id="resource-file" type="file" accept=".csv,.json,text/csv,application/json" hidden/>'
-            + '</div>'
-            + '</section>';
     }
 
     function resourceExpHtml(resource) {
@@ -3078,34 +3006,18 @@
             var resource = data.resource || {};
             var name = (state.user && (state.user.nickname || state.user.username)) || '旅行者';
             cache.stats = data;
-            // 抽卡相关的分组已并入「抽卡」页，这里只保留资源与角色面板
-            cache.statsTab = cache.statsTab === 'character' ? 'character' : 'resource';
-            var tab = cache.statsTab;
 
             el.innerHTML =
                 '<div class="page-head">'
-                + '<div><p class="eyebrow">Statistics</p><h2>资源与角色</h2>'
+                + '<div><p class="eyebrow">Statistics</p><h2>角色面板</h2>'
                 + '<p class="sub">' + esc(name) + ' · 合计可抽 <strong>' + fmt(resource.totalPulls || 0)
                 + '</strong> 抽 · 总资产 ' + fmt(resource.totalPrimogems || 0) + ' ' + esc(g.currency)
-                + ' · 抽卡分析见「抽卡」页</p></div>'
+                + ' · 资源明细见「资源」页</p></div>'
                 + '</div>'
-
-                + statsTabsHtml(tab)
-
-                + statsSection('resource', tab)
-                + resourcePanelHtml()
-                + '</div>'
-
-                + statsSection('character', tab)
                 + '<div id="stats-character" class="stats-character">'
-                + '<div class="loading">加载角色面板…</div></div>'
-                + '</div>';
+                + '<div class="loading">加载角色面板…</div></div>';
 
-            bindStatsTabs();
-            bindResourcePanel();
-            if (tab === 'character') {
-                loadCharacterPanel();
-            }
+            loadCharacterPanel();
         }).catch(function (err) {
             if (state.token) {
                 el.innerHTML = errorHtml(err);
@@ -7181,91 +7093,6 @@
                 + '?format=' + choice,
             '南空提瓦特小助手-' + (isWish ? 'wishes' : 'resources') + '-template.' + choice,
             '模板已下载', game);
-        });
-    }
-
-    function bindResourcePanel() {
-        var csvBtn = $('#resource-export-csv');
-        var jsonBtn = $('#resource-export-json');
-        var templateBtn = $('#resource-template');
-        var importBtn = $('#resource-import');
-        var fileInput = $('#resource-file');
-        if (!csvBtn || !jsonBtn || !importBtn || !fileInput) {
-            return;
-        }
-
-        csvBtn.addEventListener('click', function () {
-            guard(function () {
-                return downloadFile('/api/resources/export?format=csv',
-                    '南空提瓦特小助手-资源.csv', '资源已导出（CSV）');
-            });
-        });
-        jsonBtn.addEventListener('click', function () {
-            guard(function () {
-                return downloadFile('/api/resources/export?format=json',
-                    '南空提瓦特小助手-资源.json', '资源已导出（JSON）');
-            });
-        });
-        if (templateBtn) {
-            templateBtn.addEventListener('click', function () {
-                guard(function () {
-                    return chooseTemplate('resources', state.game);
-                });
-            });
-        }
-        importBtn.addEventListener('click', function () {
-            guard(function () {
-                return chooseImport('resources', 'resource-file', state.game);
-            });
-        });
-        fileInput.addEventListener('change', function (event) {
-            onResourceFileSelected(event, state.game);
-        });
-    }
-
-    function onResourceFileSelected(event, game) {
-        var file = event.target.files && event.target.files[0];
-        event.target.value = '';
-        if (!file) {
-            return;
-        }
-        if (!/\.(csv|json)$/i.test(file.name)) {
-            toast('仅支持 .csv 或 .json 文件', 'error');
-            return;
-        }
-        if (file.size > 5 * 1024 * 1024) {
-            toast('文件不能超过 5MB', 'error');
-            return;
-        }
-        var format = /\.json$/i.test(file.name) ? 'json' : 'csv';
-        var reader = new FileReader();
-        reader.onload = function () {
-            guard(function () {
-                return importResource(file.name, format, String(reader.result || ''), game);
-            });
-        };
-        reader.onerror = function () {
-            toast('读取文件失败', 'error');
-        };
-        reader.readAsText(file, 'utf-8');
-    }
-
-    function importResource(fileName, format, text, game) {
-        var g = GAMES[game || state.game] || gameConfig();
-        if (!window.confirm('导入会覆盖「' + g.fullName + '」中已填写的资源数值，确定继续吗？')) {
-            return Promise.resolve(null);
-        }
-        return api('/api/resources/import?format=' + format, {
-            method: 'POST',
-            headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
-            body: text
-        }, game).then(function (resource) {
-            toast('资源已导入：' + g.currency + ' ' + fmt(resource.primogems)
-                + ' · ' + g.credit + ' ' + fmt(resource.mora));
-            if ((game || state.game) === state.game) {
-                switchView(state.view);
-            }
-            return resource;
         });
     }
 
