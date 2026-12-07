@@ -3233,7 +3233,7 @@
         '五郎': targetProfile(['def', 'er'], { def: 2000, er: 250 }),
         '云堇': targetProfile(['def', 'er'], { def: 2600, er: 180 }),
         '卡齐娜': targetProfile(['def', 'er'], { def: 2000, er: 150 }),
-        '莉奈娅': targetProfile(['def', 'er'], { def: 2600, er: 170 }),
+        '莉奈娅': targetProfile(['def', 'cr', 'cd', 'er'], { def: 2600, cr: 60, cd: 120, er: 170 }),
         /* ---- 精通向 ---- */
         '枫原万叶': targetProfile(['em', 'er'], { em: 950, er: 130 }),
         '砂糖': targetProfile(['em', 'er'], { em: 900, er: 190 }),
