@@ -3266,7 +3266,23 @@
         '欧洛伦': targetProfile(['er', 'atk'], { er: 200, atk: 1800 }),
         '温迪': targetProfile(['er', 'cr', 'cd', 'atk'], { er: 250, cr: 55, cd: 110, atk: 1800 }),
         '伊安珊': targetProfile(['er', 'atk'], { er: 200, atk: 2000 }),
-        '伊法': targetProfile(['cr', 'cd', 'atk', 'er'], { cr: 70, cd: 150, atk: 2100, er: 140 })
+        '伊法': targetProfile(['cr', 'cd', 'atk', 'er'], { cr: 70, cd: 150, atk: 2100, er: 140 }),
+        /* ---- 6.x–7.x 新角色（观测枢 / 米游社 / Icy Veins 资料） ---- */
+        '杜林': targetProfile(['cr', 'cd', 'atk', 'er'], { cr: 70, cd: 160, atk: 2100, er: 130 }),
+        '爱诺': targetProfile(['em', 'er', 'cr'], { em: 600, er: 200, cr: 65 }),
+        '雅珂达': targetProfile(['em', 'er'], { em: 500, er: 200 }),
+        '叶洛亚': targetProfile(['em', 'er'], { em: 600, er: 200 }),
+        '法尔伽': targetProfile(['cr', 'cd', 'atk', 'er'], { cr: 70, cd: 180, atk: 2300, er: 120 }),
+        '洛恩': targetProfile(['cr', 'cd', 'atk', 'er'], { cr: 75, cd: 180, atk: 2300, er: 120 }),
+        '尼可': targetProfile(['atk', 'er'], { atk: 2600, er: 190 }),
+        '布伦妮': targetProfile(['atk', 'er'], { atk: 3000, er: 180 }),
+        '桑多涅': targetProfile(['cr', 'cd', 'atk', 'er'], { cr: 75, cd: 190, atk: 2300, er: 120 }),
+        '沃雅妮莎': targetProfile(['hp', 'er'], { hp: 35000, er: 180 }),
+        '薇斯纳': targetProfile(['cr', 'cd', 'atk', 'er'], { cr: 75, cd: 180, atk: 2300, er: 120 }),
+        '阿罗夏': targetProfile(['er', 'atk'], { er: 240, atk: 1800 }),
+        '奥黛塔': targetProfile(['cr', 'cd', 'atk', 'er'], { cr: 70, cd: 190, atk: 2400, er: 120 }),
+        '伊涅芙': targetProfile(['atk', 'cr', 'cd', 'er'], { atk: 2100, cr: 70, cd: 150, er: 130 }),
+        '塔利雅': targetProfile(['hp', 'er'], { hp: 40000, er: 180 })
     };
     var PROP_LABELS = {
         FIGHT_PROP_BASE_ATTACK: '基础攻击力',
