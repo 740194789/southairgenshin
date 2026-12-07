@@ -3116,11 +3116,99 @@
     /* ---------------- 角色面板 / 已装备圣遗物 ---------------- */
 
     var charPanelState = { list: null, avatarId: null, detail: null, scoreMode: 'cv' };
-    var PANEL_TARGET_DEFAULT = { cr: 60, cd: 120, atk: 2000, er: 120, em: 100 };
-    /** 生命 / 防御主词条角色，用于综合评分与毕业目标换用对应百分比 */
-    var PANEL_HP_SCALERS = ['夜兰', '胡桃', '钟离', '那维莱特', '芙宁娜', '妮露', '珊瑚宫心海', '白术',
-        '迪奥娜', '多莉', '莱依拉', '瑶瑶', '托马', '坎蒂丝', '夏洛蒂', '夏沃蕾', '希格雯', '玛拉妮'];
-    var PANEL_DEF_SCALERS = ['阿贝多', '诺艾尔', '荒泷一斗', '云堇', '五郎', '千织', '希诺宁', '卡齐娜', '蓝砚'];
+    var PANEL_TARGET_DEFAULT = { cr: 60, cd: 120, atk: 2000, hp: 30000, def: 2000, er: 120, em: 100 };
+
+    /** 毕业目标可选的目标行：标签、单位、取哪个面板属性 */
+    var PANEL_TARGET_ROWS = {
+        cr: { label: '暴击率', unit: '%', step: 0.1 },
+        cd: { label: '暴击伤害', unit: '%', step: 0.1 },
+        atk: { label: '攻击力', unit: '', step: 10, flat: 'FIGHT_PROP_ATTACK' },
+        hp: { label: '生命值', unit: '', step: 100, flat: 'FIGHT_PROP_HP' },
+        def: { label: '防御力', unit: '', step: 10, flat: 'FIGHT_PROP_DEFENSE' },
+        er: { label: '元素充能', unit: '%', step: 0.1 },
+        em: { label: '元素精通', unit: '', step: 10 }
+    };
+
+    /** 词条组：rows 决定展示哪些目标，values 里缺的项用默认目标补齐 */
+    function targetProfile(rows, values) {
+        var merged = {};
+        rows.forEach(function (key) {
+            merged[key] = values && values[key] != null ? values[key] : PANEL_TARGET_DEFAULT[key];
+        });
+        var main = 'atk';
+        if (rows.indexOf('hp') >= 0) {
+            main = 'hp';
+        } else if (rows.indexOf('def') >= 0) {
+            main = 'def';
+        } else if (rows.indexOf('em') >= 0 && rows.indexOf('atk') < 0) {
+            main = 'em';
+        }
+        return { rows: rows, values: merged, main: main };
+    }
+
+    /** 攻击向默认模板：双爆 + 攻击力 + 充能 */
+    var PANEL_TARGET_ATK = targetProfile(['cr', 'cd', 'atk', 'er'], {});
+
+    /** 角色专属毕业词条：未列出的角色走攻击向默认模板 */
+    var PANEL_CHAR_TARGETS = {
+        /* 精通向：万叶 / 草系 / 剧变反应 */
+        '枫原万叶': targetProfile(['em', 'er'], { em: 800, er: 160 }),
+        '纳西妲': targetProfile(['em', 'cr', 'cd'], { em: 800, cr: 60, cd: 120 }),
+        '艾尔海森': targetProfile(['em', 'cr', 'cd'], { em: 300, cr: 65, cd: 130 }),
+        '提纳里': targetProfile(['em', 'cr', 'cd'], { em: 250, cr: 65, cd: 130 }),
+        '赛诺': targetProfile(['em', 'cr', 'cd', 'er'], { em: 200, er: 130 }),
+        '八重神子': targetProfile(['em', 'cr', 'cd', 'er'], { em: 200 }),
+        '久岐忍': targetProfile(['em', 'hp'], { em: 850, hp: 30000 }),
+        '砂糖': targetProfile(['em', 'er'], { em: 700, er: 150 }),
+        '鹿野院平藏': targetProfile(['em', 'cr', 'cd'], { em: 150 }),
+        '梦见月瑞希': targetProfile(['em', 'er'], { em: 700, er: 150 }),
+        '茜特菈莉': targetProfile(['em', 'er'], { em: 300, er: 150 }),
+        '柯莱': targetProfile(['em', 'er'], { em: 150, er: 160 }),
+        '卡维': targetProfile(['em', 'er'], { em: 300, er: 130 }),
+        '早柚': targetProfile(['em', 'er'], { em: 700, er: 160 }),
+        '白术': targetProfile(['hp', 'em', 'er'], { hp: 30000, em: 200, er: 140 }),
+        '妮露': targetProfile(['hp', 'em'], { hp: 70000, em: 200 }),
+        /* 生命向 */
+        '钟离': targetProfile(['hp', 'er'], { hp: 30000, er: 130 }),
+        '胡桃': targetProfile(['hp', 'cr', 'cd', 'em'], { hp: 30000, cr: 65, cd: 130, em: 100 }),
+        '夜兰': targetProfile(['hp', 'cr', 'cd', 'er'], { hp: 30000, cr: 60, cd: 120, er: 140 }),
+        '那维莱特': targetProfile(['hp', 'cr', 'cd'], { hp: 32000, cr: 60, cd: 120 }),
+        '芙宁娜': targetProfile(['hp', 'er', 'cr', 'cd'], { hp: 30000, er: 180, cr: 50, cd: 100 }),
+        '珊瑚宫心海': targetProfile(['hp', 'er'], { hp: 40000, er: 130 }),
+        '莱依拉': targetProfile(['hp', 'er'], { hp: 30000, er: 140 }),
+        '托马': targetProfile(['hp', 'er'], { hp: 30000, er: 180 }),
+        '迪奥娜': targetProfile(['hp', 'er'], { hp: 30000, er: 150 }),
+        '多莉': targetProfile(['hp', 'er'], { hp: 30000, er: 160 }),
+        '坎蒂丝': targetProfile(['hp', 'er'], { hp: 30000, er: 150 }),
+        '瑶瑶': targetProfile(['hp', 'er'], { hp: 30000, er: 130 }),
+        '绮良良': targetProfile(['hp', 'er'], { hp: 30000, er: 140 }),
+        '夏洛蒂': targetProfile(['hp', 'er'], { hp: 30000, er: 160 }),
+        '夏沃蕾': targetProfile(['hp', 'er'], { hp: 40000, er: 130 }),
+        '希格雯': targetProfile(['hp', 'er', 'cr', 'cd'], { hp: 40000, er: 120, cr: 40, cd: 80 }),
+        '玛拉妮': targetProfile(['hp', 'cr', 'cd', 'em'], { hp: 30000, cr: 60, cd: 120, em: 100 }),
+        '迪希雅': targetProfile(['hp', 'cr', 'cd', 'er'], { hp: 30000, cr: 50, cd: 100, er: 120 }),
+        '芭芭拉': targetProfile(['hp', 'er'], { hp: 30000, er: 150 }),
+        /* 防御向 */
+        '荒泷一斗': targetProfile(['def', 'cr', 'cd', 'er'], { def: 2000, cr: 70, cd: 140, er: 120 }),
+        '阿贝多': targetProfile(['def', 'cr', 'cd'], { def: 2000 }),
+        '千织': targetProfile(['def', 'cr', 'cd'], { def: 2000 }),
+        '五郎': targetProfile(['def', 'er'], { def: 2000, er: 180 }),
+        '云堇': targetProfile(['def', 'er'], { def: 2500, er: 160 }),
+        '诺艾尔': targetProfile(['def', 'cr', 'cd', 'er'], { def: 2000, er: 130 }),
+        '卡齐娜': targetProfile(['def', 'er'], { def: 2000, er: 150 }),
+        '希诺宁': targetProfile(['def', 'er'], { def: 2500, er: 150 }),
+        /* 高充能需求 */
+        '雷电将军': targetProfile(['er', 'atk', 'cr', 'cd'], { er: 250, atk: 2000 }),
+        '香菱': targetProfile(['er', 'atk', 'cr', 'cd'], { er: 220, atk: 1800, cr: 55, cd: 110 }),
+        '行秋': targetProfile(['er', 'atk', 'cr', 'cd'], { er: 220, atk: 1800, cr: 55, cd: 110 }),
+        '班尼特': targetProfile(['er', 'hp'], { er: 220, hp: 30000 }),
+        '申鹤': targetProfile(['er', 'atk'], { er: 180, atk: 2400 }),
+        '九条裟罗': targetProfile(['er', 'atk'], { er: 200, atk: 2000 }),
+        '莫娜': targetProfile(['er', 'cr', 'cd'], { er: 200, cr: 40, cd: 80 }),
+        '珐露珊': targetProfile(['er', 'atk'], { er: 200, atk: 1800 }),
+        '琴': targetProfile(['er', 'atk'], { er: 180, atk: 1800 }),
+        '罗莎莉亚': targetProfile(['er', 'cr', 'cd'], { er: 160 })
+    };
     var PROP_LABELS = {
         FIGHT_PROP_BASE_ATTACK: '基础攻击力',
         FIGHT_PROP_HP: '生命值',
@@ -3402,55 +3490,72 @@
         return char.name || base.name || '';
     }
 
-    /** 角色主堆的属性：生命 / 防御 / 攻击 */
-    function panelScalingInfo() {
-        var name = panelCharName();
-        if (PANEL_HP_SCALERS.indexOf(name) >= 0) {
-            return { key: 'hp', prop: 'FIGHT_PROP_HP_PERCENT', flatProp: 'FIGHT_PROP_HP',
-                label: '生命值%', flatLabel: '生命值' };
-        }
-        if (PANEL_DEF_SCALERS.indexOf(name) >= 0) {
-            return { key: 'def', prop: 'FIGHT_PROP_DEFENSE_PERCENT', flatProp: 'FIGHT_PROP_DEFENSE',
-                label: '防御力%', flatLabel: '防御力' };
-        }
-        return { key: 'atk', prop: 'FIGHT_PROP_ATTACK_PERCENT', flatProp: 'FIGHT_PROP_ATTACK',
-            label: '攻击力%', flatLabel: '攻击力' };
+    /** 当前角色的毕业词条组：未收录的角色走攻击向默认模板 */
+    function panelCharProfile() {
+        return PANEL_CHAR_TARGETS[panelCharName()] || PANEL_TARGET_ATK;
     }
 
-    /** 毕业目标模板：先按武器副属性，再按四件套效果微调 */
+    /** 某条目标行的当前面板值 */
+    function panelTargetCurrent(key, props) {
+        if (key === 'cr') {
+            return panelPercent(props.FIGHT_PROP_CRITICAL);
+        }
+        if (key === 'cd') {
+            return panelPercent(props.FIGHT_PROP_CRITICAL_HURT);
+        }
+        if (key === 'er') {
+            return panelPercent(props.FIGHT_PROP_CHARGE_EFFICIENCY);
+        }
+        if (key === 'em') {
+            return panelNum(props.FIGHT_PROP_ELEMENT_MASTERY);
+        }
+        return panelNum(props[PANEL_TARGET_ROWS[key].flat]);
+    }
+
+    /** 毕业目标模板：角色词条组 + 武器副属性 + 四件套效果微调 */
     function panelTargetTemplate() {
-        var scale = panelScalingInfo();
-        var targets = Object.assign({}, PANEL_TARGET_DEFAULT);
-        /* 主堆属性目标按面板总值给出：攻击力 / 生命值 / 防御力 */
-        targets.atk = scale.key === 'hp' ? 30000 : 2000;
+        var profile = panelCharProfile();
+        var targets = Object.assign({}, profile.values);
         var detail = charPanelState.detail || {};
         var weapon = detail.weapon || {};
         var subType = panelPropKey((weapon.sub_property || {}).property_type);
         if (subType === 'FIGHT_PROP_CRITICAL') {
-            targets.cr = 70;
-            targets.cd = 140;
+            if (targets.cr != null) {
+                targets.cr = 70;
+            }
+            if (targets.cd != null) {
+                targets.cd = 140;
+            }
         } else if (subType === 'FIGHT_PROP_CRITICAL_HURT') {
-            targets.cd = 160;
+            if (targets.cd != null) {
+                targets.cd = 160;
+            }
         } else if (subType === 'FIGHT_PROP_ATTACK_PERCENT') {
-            if (scale.key === 'atk') {
+            if (targets.atk != null) {
                 targets.atk = 2200;
             }
         } else if (subType === 'FIGHT_PROP_HP_PERCENT') {
-            if (scale.key === 'hp') {
-                targets.atk = 33000;
-            } else if (scale.key === 'atk') {
+            if (targets.hp != null) {
+                targets.hp = 33000;
+            }
+            if (targets.atk != null) {
                 targets.atk = 1900;
             }
         } else if (subType === 'FIGHT_PROP_DEFENSE_PERCENT') {
-            if (scale.key === 'def') {
-                targets.atk = 2200;
-            } else if (scale.key === 'atk') {
+            if (targets.def != null) {
+                targets.def = 2200;
+            }
+            if (targets.atk != null) {
                 targets.atk = 1900;
             }
         } else if (subType === 'FIGHT_PROP_CHARGE_EFFICIENCY') {
-            targets.er = 180;
+            if (targets.er != null) {
+                targets.er = Math.max(targets.er, 180);
+            }
         } else if (subType === 'FIGHT_PROP_ELEMENT_MASTERY') {
-            targets.em = 200;
+            if (targets.em != null) {
+                targets.em = Math.max(targets.em, 200);
+            }
         }
 
         var counts = {};
@@ -3464,33 +3569,62 @@
             return counts[name] >= 4;
         })[0];
         if (mainSet === '绝缘之旗印') {
-            targets.er = Math.max(targets.er, 200);
-            if (scale.key === 'atk') {
+            if (targets.er != null) {
+                targets.er = Math.max(targets.er, 200);
+            }
+            if (targets.atk != null) {
                 targets.atk = Math.max(targets.atk, 2100);
             }
         } else if (mainSet === '冰风迷途的勇士' || mainSet === '逐影猎人') {
-            targets.cr = Math.min(targets.cr, 50);
-            targets.cd = Math.max(targets.cd, 150);
+            if (targets.cr != null) {
+                targets.cr = Math.min(targets.cr, 50);
+            }
+            if (targets.cd != null) {
+                targets.cd = Math.max(targets.cd, 150);
+            }
         } else if (mainSet === '深林的记忆' || mainSet === '饰金之梦') {
-            targets.em = Math.max(targets.em, 200);
+            if (targets.em != null) {
+                targets.em = Math.max(targets.em, 400);
+            }
         } else if (mainSet === '翠绿之影') {
-            targets.em = Math.max(targets.em, 150);
+            if (targets.em != null) {
+                targets.em = Math.max(targets.em, 400);
+            }
         } else if (mainSet === '华馆梦醒形骸记') {
-            if (scale.key === 'def') {
-                targets.atk = 2400;
+            if (targets.def != null) {
+                targets.def = Math.max(targets.def, 2400);
+            }
+        } else if (mainSet === '千岩牢固') {
+            if (targets.hp != null) {
+                targets.hp = Math.max(targets.hp, 33000);
+            }
+        } else if (mainSet === '花海甘露之光') {
+            if (targets.hp != null) {
+                targets.hp = Math.max(targets.hp, 35000);
             }
         }
         return targets;
     }
 
     function loadCharPanelTargets(avatarId) {
+        var profile = panelCharProfile();
         var saved = safeParse(localStorage.getItem(charPanelTargetKey(avatarId))) || {};
-        /* 旧版本主堆属性目标存的是百分比（100 左右），低于 500 视为旧数据，改用总值模板 */
-        if (saved.atk != null && panelNum(saved.atk) < 500) {
-            delete saved.atk;
-            saveCharPanelTargets(avatarId, saved);
+        var targets = panelTargetTemplate();
+        profile.rows.forEach(function (key) {
+            if (saved[key] != null) {
+                targets[key] = panelNum(saved[key]);
+            }
+        });
+        /* 旧版把生命 / 防御目标也写在 atk 键上，按当前词条组迁移 */
+        if (saved.atk != null && saved.hp == null && saved.def == null) {
+            var legacy = panelNum(saved.atk);
+            if (profile.main === 'hp' && legacy >= 10000 && targets.hp != null) {
+                targets.hp = legacy;
+            } else if (profile.main === 'def' && legacy >= 500 && targets.def != null) {
+                targets.def = legacy;
+            }
         }
-        return Object.assign({}, panelTargetTemplate(), saved);
+        return targets;
     }
 
     function saveCharPanelTargets(avatarId, targets) {
@@ -3595,16 +3729,19 @@
     }
 
     function charTargetsHtml(props, targets) {
-        var scale = panelScalingInfo();
-        var rows = [
-            { key: 'cr', label: '暴击率', current: panelPercent(props.FIGHT_PROP_CRITICAL), unit: '%', step: 0.1 },
-            { key: 'cd', label: '暴击伤害', current: panelPercent(props.FIGHT_PROP_CRITICAL_HURT), unit: '%', step: 0.1 },
-            { key: 'atk', label: scale.flatLabel, current: panelNum(props[scale.flatProp]), unit: '', step: 10 },
-            { key: 'er', label: '元素充能', current: panelPercent(props.FIGHT_PROP_CHARGE_EFFICIENCY), unit: '%', step: 0.1 },
-            { key: 'em', label: '元素精通', current: panelNum(props.FIGHT_PROP_ELEMENT_MASTERY), unit: '', step: 10 }
-        ];
+        var profile = panelCharProfile();
+        var rows = profile.rows.map(function (key) {
+            var def = PANEL_TARGET_ROWS[key];
+            return {
+                key: key,
+                label: def.label,
+                unit: def.unit,
+                step: def.step,
+                current: panelTargetCurrent(key, props)
+            };
+        });
         return '<div class="char-targets"><h4>毕业目标</h4>'
-            + '<p class="panel-desc">默认按当前武器与圣遗物套装生成模板，可自行修改并保存在本机。主属性按面板总值计算。</p>'
+            + '<p class="panel-desc">按该角色的主流词条生成模板，可自行修改并保存在本机；攻击 / 生命 / 防御按面板总值计算。</p>'
             + rows.map(function (row) {
                 var target = panelNum(targets[row.key]);
                 var diff = target - row.current;
@@ -3626,21 +3763,18 @@
         if (!box) {
             return;
         }
+        var profile = panelCharProfile();
         var targets = loadCharPanelTargets(charPanelState.avatarId);
+        var currentMap = {};
+        profile.rows.forEach(function (key) {
+            currentMap[key] = panelTargetCurrent(key, props);
+        });
         Array.prototype.forEach.call(box.querySelectorAll('[data-char-target]'), function (input) {
             input.addEventListener('input', function () {
                 var key = input.getAttribute('data-char-target');
                 targets[key] = panelNum(input.value);
                 saveCharPanelTargets(charPanelState.avatarId, targets);
-                var scale = panelScalingInfo();
-                var currentMap = {
-                    cr: panelPercent(props.FIGHT_PROP_CRITICAL),
-                    cd: panelPercent(props.FIGHT_PROP_CRITICAL_HURT),
-                    atk: panelNum(props[scale.flatProp]),
-                    er: panelPercent(props.FIGHT_PROP_CHARGE_EFFICIENCY),
-                    em: panelNum(props.FIGHT_PROP_ELEMENT_MASTERY)
-                };
-                var unit = key === 'em' || key === 'atk' ? '' : '%';
+                var unit = (PANEL_TARGET_ROWS[key] || {}).unit || '';
                 var diff = targets[key] - currentMap[key];
                 var el = box.querySelector('[data-target-diff="' + key + '"]');
                 if (el) {
@@ -3684,13 +3818,16 @@
         if (mode === 'cv') {
             return cv;
         }
-        var scale = panelScalingInfo().key;
-        var mainPct = scale === 'hp' ? hp : (scale === 'def' ? def : atk);
+        var main = panelCharProfile().main;
+        if (main === 'em') {
+            return cv + em * 1 + er * 0.5;
+        }
+        var mainPct = main === 'hp' ? hp : (main === 'def' ? def : atk);
         return cv + mainPct * 1.33 + er * 0.5 + em * 0.33;
     }
 
     function charArtifactsHtml(artifacts, props) {
-        var scale = panelScalingInfo();
+        var profile = panelCharProfile();
         var mode = charPanelState.scoreMode || 'cv';
         var isCv = mode === 'cv';
         var scoreName = isCv ? '双爆' : '综合';
@@ -3700,9 +3837,13 @@
             + '<button type="button" class="btn btn-sm ' + (!isCv ? 'btn-primary' : 'btn-outline')
             + '" data-score-mode="overall">综合评分</button>'
             + '</div>';
+        var mainLabel = profile.main === 'hp' ? '生命值%'
+            : (profile.main === 'def' ? '防御力%' : '攻击力%');
         var desc = isCv
             ? '双爆分 = 暴击率 × 2 + 暴击伤害。'
-            : '综合分 = 双爆 + ' + scale.label + ' × 1.33 + 元素充能 × 0.5 + 元素精通 × 0.33（仅供参考）。';
+            : (profile.main === 'em'
+                ? '综合分 = 双爆 + 元素精通 × 1.0 + 元素充能 × 0.5（仅供参考）。'
+                : '综合分 = 双爆 + ' + mainLabel + ' × 1.33 + 元素充能 × 0.5 + 元素精通 × 0.33（仅供参考）。');
         if (!artifacts || !artifacts.length) {
             return '<div class="char-artifacts"><div class="char-artifacts-head"><h4>已装备圣遗物</h4>'
                 + tabs + '</div><p class="panel-desc">该角色没有可展示的圣遗物，或接口未返回。</p></div>';
