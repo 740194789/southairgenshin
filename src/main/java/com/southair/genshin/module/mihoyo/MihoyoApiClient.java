@@ -110,6 +110,9 @@ public class MihoyoApiClient {
 
     /**
      * 提交极验结果，返回后续请求要带的 x-rpc-challenge。
+     *
+     * <p>不同账号 / 版本的米游社对挑战上下文要求不一致：先按「声明目标接口 + trace」提交，
+     * 失败（-1 / 10306）再依次退化为「只声明目标接口」「完全不带」，避免每次都要用户重滑。</p>
      */
     public String verifyVerification(String cookie, String challenge, String validate, String seccode) {
         ObjectNode body = objectMapper.createObjectNode();
@@ -123,10 +126,19 @@ public class MihoyoApiClient {
             throw new BusinessException(500, "生成验证请求失败");
         }
         String url = properties.getRecordBase() + CARD_API + "/verifyVerification";
-        JsonNode root = exchange(HttpMethod.POST, url, "", json, cookie,
-                GameType.GENSHIN, WEB_REFERER, null, true);
-        ensureOk(root);
-        return root.path("data").path("challenge").asText("");
+        JsonNode last = null;
+        for (int mode = 1; mode <= 3; mode++) {
+            last = exchangeWithMode(HttpMethod.POST, url, "", json, cookie,
+                    GameType.GENSHIN, WEB_REFERER, null, mode);
+            int retcode = last.path("retcode").asInt(-1);
+            if (retcode == 0) {
+                return last.path("data").path("challenge").asText("");
+            }
+            if (retcode != -1 && retcode != 10306) {
+                break;
+            }
+        }
+        throw new MihoyoApiException(last.path("retcode").asInt(-1), last.path("message").asText(""));
     }
 
     /**
@@ -425,12 +437,22 @@ public class MihoyoApiClient {
 
     private JsonNode exchange(HttpMethod method, String url, String query, String body,
                               String cookie, String game, String referer) {
-        return exchange(method, url, query, body, cookie, game, referer, null, false);
+        return exchangeWithMode(method, url, query, body, cookie, game, referer, null, 0);
     }
 
     private JsonNode exchange(HttpMethod method, String url, String query, String body,
                               String cookie, String game, String referer,
                               String challenge, boolean verification) {
+        return exchangeWithMode(method, url, query, body, cookie, game, referer,
+                challenge, verification ? 1 : 0);
+    }
+
+    /**
+     * verifyMode：0 普通请求；1 验证请求带目标接口 + trace；2 只带目标接口；3 完全不带挑战上下文。
+     */
+    private JsonNode exchangeWithMode(HttpMethod method, String url, String query, String body,
+                                      String cookie, String game, String referer,
+                                      String challenge, int verifyMode) {
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
         headers.setAccept(Collections.singletonList(MediaType.APPLICATION_JSON));
@@ -452,11 +474,15 @@ public class MihoyoApiClient {
         headers.set("x-rpc-channel", "miyousheluodi");
         // 验证请求只声明目标接口与上次请求的 trace；多余头（challenge_game / tool_version 等）
         // 在部分账号上会让验证结果被判无效（10306）
-        if (verification) {
-            headers.set("x-rpc-challenge_path", challengePath(game));
-            String trace = traceCache.get(deviceId(cookie));
-            if (trace != null && !trace.isEmpty()) {
-                headers.set("x-rpc-challenge_trace", trace);
+        if (verifyMode > 0) {
+            if (verifyMode <= 2) {
+                headers.set("x-rpc-challenge_path", challengePath(game));
+            }
+            if (verifyMode == 1) {
+                String trace = traceCache.get(deviceId(cookie));
+                if (trace != null && !trace.isEmpty()) {
+                    headers.set("x-rpc-challenge_trace", trace);
+                }
             }
         }
         if (challenge != null && !challenge.isEmpty()) {

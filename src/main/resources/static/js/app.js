@@ -9225,7 +9225,9 @@
         }
         var verifyBtn = $('#mihoyo-verify');
         if (verifyBtn) {
-            verifyBtn.addEventListener('click', openMihoyoVerify);
+            verifyBtn.addEventListener('click', function () {
+                openMihoyoVerify(false);
+            });
         }
 
         save.addEventListener('click', function () {
@@ -9487,6 +9489,8 @@
 
     /* 人机验证：米游社返回 5003 时，用极验组件完成滑动验证，再带 x-rpc-challenge 重试 */
     var geetestLoading = null;
+    /** 验证失败自动重开一次，避免用户手动关了再点 */
+    var mihoyoVerifyRetried = false;
 
     function loadGeetest() {
         if (window.initGeetest) {
@@ -9515,10 +9519,13 @@
         return geetestLoading;
     }
 
-    function openMihoyoVerify() {
+    function openMihoyoVerify(auto) {
         if (!state.profileUid) {
             toast('请先在顶部添加或切换 UID 档案', 'error');
             return;
+        }
+        if (!auto) {
+            mihoyoVerifyRetried = false;
         }
         var mask = document.createElement('div');
         mask.className = 'modal-mask';
@@ -9540,6 +9547,7 @@
         var box = $('#geetest-div', mask);
         var statusEl = $('#verify-status', mask);
         var closed = false;
+        var challengeAt = 0;
 
         function setStatus(text) {
             statusEl.textContent = text;
@@ -9563,7 +9571,26 @@
             }
         }
 
+        function restartVerify(reason) {
+            if (mihoyoVerifyRetried) {
+                setStatus(reason + '，请关闭弹窗后重新验证');
+                return false;
+            }
+            mihoyoVerifyRetried = true;
+            close();
+            toast(reason + '，已重新申请验证，请再滑一次');
+            setTimeout(function () {
+                openMihoyoVerify(true);
+            }, 400);
+            return true;
+        }
+
         function submit(result) {
+            // 极验 challenge 有时效，放太久再提交容易被判失效
+            if (Date.now() - challengeAt > 90000) {
+                restartVerify('验证已过期');
+                return;
+            }
             setStatus('验证通过，正在提交…');
             api('/api/mihoyo/verification', {
                 method: 'POST',
@@ -9573,11 +9600,16 @@
                     seccode: result.geetest_seccode
                 }
             }).then(function () {
+                mihoyoVerifyRetried = false;
                 close();
                 toast('人机验证完成，正在重新读取米游社数据');
                 retryNote();
             }).catch(function (err) {
-                setStatus('提交失败：' + (err.message || '请重试'));
+                var message = (err && err.message) || '';
+                if (/(-1|10306|失效|过期)/.test(message) && restartVerify('验证未通过')) {
+                    return;
+                }
+                setStatus('提交失败：' + (message || '请重试'));
             });
         }
 
@@ -9594,6 +9626,7 @@
             if (!data || !data.gt || !data.challenge) {
                 throw new Error('米游社没有返回验证参数');
             }
+            challengeAt = Date.now();
             setStatus('请完成滑动验证');
             return loadGeetest().then(function () {
                 if (closed) {
