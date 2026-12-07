@@ -48,8 +48,6 @@ public class MihoyoApiClient {
             "https://api-takumi-record.mihoyo.com/game_record/genshin/api/dailyNote";
     private static final String CHALLENGE_PATH_STARRAIL =
             "https://api-takumi-record.mihoyo.com/game_record/app/hkrpg/api/note";
-    private static final String CHALLENGE_TOOL_VERSION = "v5.0.1-ys";
-    private static final String CHALLENGE_PAGE = "v5.0.1-ys_#/ys/daily";
     /** 签到接口使用独立盐值与旧式 DS（不含 body / query） */
     private static final String SIGN_DS_SALT = "9nQiU3AV0rJSIBWgdynfoGMGKaklfbM7";
     private static final char[] RANDOM_CHARS =
@@ -57,6 +55,8 @@ public class MihoyoApiClient {
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private final Map<String, String> deviceFpCache = new ConcurrentHashMap<>();
+    /** 最近一次业务请求返回的 x-trace-id：申请 / 提交人机验证时作为 x-rpc-challenge_trace 带上 */
+    private final Map<String, String> traceCache = new ConcurrentHashMap<>();
 
     private final MihoyoProperties properties;
     private final ObjectMapper objectMapper;
@@ -408,6 +408,14 @@ public class MihoyoApiClient {
         return GameType.isStarRail(game) ? CHALLENGE_PATH_STARRAIL : CHALLENGE_PATH;
     }
 
+    /** 记录业务请求的 x-trace-id，验证请求会带上它降低被风控判无效的概率 */
+    private void rememberTrace(String cookie, String trace) {
+        if (trace == null || trace.trim().isEmpty()) {
+            return;
+        }
+        traceCache.put(deviceId(cookie), trace.trim());
+    }
+
     private void ensureOk(JsonNode root) {
         int retcode = root.path("retcode").asInt(-1);
         if (retcode != 0) {
@@ -442,18 +450,20 @@ public class MihoyoApiClient {
             headers.set("x-rpc-sys_version", "13");
         }
         headers.set("x-rpc-channel", "miyousheluodi");
-        // 带验证凭证的业务请求也要声明挑战上下文，否则米游社仍按未验证处理（5003）
-        if (verification || (challenge != null && !challenge.isEmpty())) {
-            headers.set("x-rpc-challenge_game", "2");
+        // 验证请求只声明目标接口与上次请求的 trace；多余头（challenge_game / tool_version 等）
+        // 在部分账号上会让验证结果被判无效（10306）
+        if (verification) {
             headers.set("x-rpc-challenge_path", challengePath(game));
-            headers.set("x-rpc-tool_version", CHALLENGE_TOOL_VERSION);
-            headers.set("x-rpc-page", CHALLENGE_PAGE);
-            headers.set("x-rpc-language", "zh-cn");
+            String trace = traceCache.get(deviceId(cookie));
+            if (trace != null && !trace.isEmpty()) {
+                headers.set("x-rpc-challenge_trace", trace);
+            }
         }
         if (challenge != null && !challenge.isEmpty()) {
             // 服务端历史上使用过拼错的 chellange，两个都带上
             headers.set("x-rpc-challenge", challenge);
             headers.set("x-rpc-chellange", challenge);
+            headers.set("x-rpc-challenge_path", challengePath(game));
         }
 
         HttpEntity<String> entity = new HttpEntity<>(body, headers);
@@ -462,6 +472,7 @@ public class MihoyoApiClient {
             ResponseEntity<String> result = restTemplate.exchange(
                     java.net.URI.create(url), method, entity, String.class);
             response = result.getBody();
+            rememberTrace(cookie, result.getHeaders().getFirst("x-trace-id"));
         } catch (RestClientResponseException e) {
             // 米游社在 HTTP 4xx/5xx 时也会返回 JSON，尽量解析出 retcode
             String errorBody = e.getResponseBodyAsString();

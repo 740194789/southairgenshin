@@ -657,7 +657,9 @@ public class MihoyoService {
             return new BusinessException("米游社 Cookie 已失效，请在设置中重新获取并绑定");
         }
         if (code == 10306) {
-            return new BusinessException(code, "人机验证已失效或未通过，请关闭弹窗后重新验证");
+            String detail = e.getMessage() == null ? "" : e.getMessage().trim();
+            return new BusinessException(code, "人机验证已失效或未通过，请关闭弹窗后重新验证"
+                    + (detail.isEmpty() ? "" : "（" + detail + "）"));
         }
         if (needsVerification(code)) {
             return new BusinessException(code, "米游社要求人机验证（错误码 " + code
