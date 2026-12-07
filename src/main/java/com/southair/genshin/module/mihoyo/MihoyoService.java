@@ -162,10 +162,15 @@ public class MihoyoService {
                     cipher.decrypt(binding.getCookieCipher()));
             if (result.get("gt") == null || result.get("gt").isEmpty()
                     || result.get("challenge") == null || result.get("challenge").isEmpty()) {
-                throw new BusinessException("米游社没有返回验证参数，请稍后重试");
+                // 米游社认为当前环境无需验证：直接让前端重试便笺
+                return java.util.Collections.singletonMap("noNeed", "1");
             }
             return result;
         } catch (MihoyoApiException e) {
+            String message = e.getMessage() == null ? "" : e.getMessage();
+            if (message.contains("无需验证") || message.contains("不需要验证")) {
+                return java.util.Collections.singletonMap("noNeed", "1");
+            }
             throw friendly(e);
         }
     }
@@ -656,7 +661,9 @@ public class MihoyoService {
         }
         if (needsVerification(code)) {
             return new BusinessException(code, "米游社要求人机验证（错误码 " + code
-                    + "）：请点设置页「人机验证」完成滑动验证，完成后会自动重试");
+                    + "）：请点设置页「人机验证」完成滑动验证，完成后会自动重试。"
+                    + "若验证后仍报同样错误，请到米游社 App「我的 → 设置 → 隐私设置」开启游戏数据 / 实时便笺共享，"
+                    + "并确认 Cookie 含 ltuid_v2 与 ltoken_v2（可重新扫码登录获取）");
         }
         if (code == 10102) {
             return new BusinessException("这个账号今天已经签到过了");

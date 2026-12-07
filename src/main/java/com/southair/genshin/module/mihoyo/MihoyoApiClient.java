@@ -46,6 +46,8 @@ public class MihoyoApiClient {
     /** 人机验证声明的目标接口，参考 H5 战绩工具使用完整地址 */
     private static final String CHALLENGE_PATH =
             "https://api-takumi-record.mihoyo.com/game_record/genshin/api/dailyNote";
+    private static final String CHALLENGE_PATH_STARRAIL =
+            "https://api-takumi-record.mihoyo.com/game_record/app/hkrpg/api/note";
     private static final String CHALLENGE_TOOL_VERSION = "v5.0.1-ys";
     private static final String CHALLENGE_PAGE = "v5.0.1-ys_#/ys/daily";
     /** 签到接口使用独立盐值与旧式 DS（不含 body / query） */
@@ -401,6 +403,11 @@ public class MihoyoApiClient {
         return Math.max(min, Math.min(max, current));
     }
 
+    /** 挑战声明的目标接口：按游戏区分，星铁的便笺路径不同 */
+    private static String challengePath(String game) {
+        return GameType.isStarRail(game) ? CHALLENGE_PATH_STARRAIL : CHALLENGE_PATH;
+    }
+
     private void ensureOk(JsonNode root) {
         int retcode = root.path("retcode").asInt(-1);
         if (retcode != 0) {
@@ -435,9 +442,10 @@ public class MihoyoApiClient {
             headers.set("x-rpc-sys_version", "13");
         }
         headers.set("x-rpc-channel", "miyousheluodi");
-        if (verification) {
+        // 带验证凭证的业务请求也要声明挑战上下文，否则米游社仍按未验证处理（5003）
+        if (verification || (challenge != null && !challenge.isEmpty())) {
             headers.set("x-rpc-challenge_game", "2");
-            headers.set("x-rpc-challenge_path", CHALLENGE_PATH);
+            headers.set("x-rpc-challenge_path", challengePath(game));
             headers.set("x-rpc-tool_version", CHALLENGE_TOOL_VERSION);
             headers.set("x-rpc-page", CHALLENGE_PAGE);
             headers.set("x-rpc-language", "zh-cn");

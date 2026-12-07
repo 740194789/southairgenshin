@@ -9551,6 +9551,18 @@
             document.body.style.overflow = '';
         }
 
+        function retryNote() {
+            var save = $('#mihoyo-save');
+            if (save) {
+                save.click();
+            }
+            if (state.view === 'resource') {
+                switchView('resource');
+            } else if (state.view !== 'settings') {
+                switchView(state.view);
+            }
+        }
+
         function submit(result) {
             setStatus('验证通过，正在提交…');
             api('/api/mihoyo/verification', {
@@ -9563,15 +9575,7 @@
             }).then(function () {
                 close();
                 toast('人机验证完成，正在重新读取米游社数据');
-                var save = $('#mihoyo-save');
-                if (save) {
-                    save.click();
-                }
-                if (state.view === 'resource') {
-                    switchView('resource');
-                } else if (state.view !== 'settings') {
-                    switchView(state.view);
-                }
+                retryNote();
             }).catch(function (err) {
                 setStatus('提交失败：' + (err.message || '请重试'));
             });
@@ -9579,6 +9583,12 @@
 
         api('/api/mihoyo/verification').then(function (data) {
             if (closed) {
+                return;
+            }
+            if (data && data.noNeed) {
+                close();
+                toast('米游社当前无需人机验证，正在重新读取数据');
+                retryNote();
                 return;
             }
             if (!data || !data.gt || !data.challenge) {
