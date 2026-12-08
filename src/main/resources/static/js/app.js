@@ -9476,6 +9476,7 @@
         var statusEl = $('#verify-status', mask);
         var closed = false;
         var challengeAt = 0;
+        var originChallenge = '';
 
         function setStatus(text) {
             statusEl.textContent = text;
@@ -9520,13 +9521,24 @@
                 return;
             }
             setStatus('验证通过，正在提交…');
-            api('/api/mihoyo/verification', {
-                method: 'POST',
-                body: {
-                    challenge: result.geetest_challenge,
-                    validate: result.geetest_validate,
-                    seccode: result.geetest_seccode
+
+            function post(challengeValue) {
+                return api('/api/mihoyo/verification', {
+                    method: 'POST',
+                    body: {
+                        challenge: challengeValue,
+                        validate: result.geetest_validate,
+                        seccode: result.geetest_seccode
+                    }
+                });
+            }
+
+            post(result.geetest_challenge || '').catch(function (err) {
+                // 极验回调里的 challenge 与申请时不一致时，用申请值再提交一次
+                if (originChallenge && originChallenge !== result.geetest_challenge) {
+                    return post(originChallenge);
                 }
+                throw err;
             }).then(function () {
                 mihoyoVerifyRetried = false;
                 close();
@@ -9555,6 +9567,7 @@
                 throw new Error('米游社没有返回验证参数');
             }
             challengeAt = Date.now();
+            originChallenge = data.challenge;
             setStatus('请完成滑动验证');
             return loadGeetest().then(function () {
                 if (closed) {

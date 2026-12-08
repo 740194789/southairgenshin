@@ -197,7 +197,7 @@ public class MihoyoApiClient {
             } catch (Exception e) {
                 throw new BusinessException(500, "生成验证请求失败");
             }
-            for (int mode : new int[]{4, 1}) {
+            for (int mode : new int[]{1, 4}) {
                 last = exchangeWithMode(HttpMethod.POST, url, "", json, cookie,
                         GameType.GENSHIN, WEB_REFERER, null, mode);
                 int retcode = last.path("retcode").asInt(-1);
