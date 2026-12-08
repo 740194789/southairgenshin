@@ -70,6 +70,8 @@ public class MihoyoApiClient {
     /** 最近一次被风控拒掉的请求：路径与 x-trace-id，人机验证时要用它声明「为哪个请求解封」 */
     private volatile String lastRiskPath = "";
     private volatile String lastRiskTrace = "";
+    /** 申请验证时实际发出去的挑战上下文，提交验证时必须原样复用 */
+    private volatile Map<String, String> lastChallengeHeaders = null;
 
     private final MihoyoProperties properties;
     private final ObjectMapper objectMapper;
@@ -163,8 +165,12 @@ public class MihoyoApiClient {
     public Map<String, String> createVerification(String cookie, String game) {
         String query = "is_high=true";
         String url = properties.getRecordBase() + CARD_API + "/createVerification?" + query;
+        // 只有确实记下了被风控拒掉的请求时才声明上下文；凭空声明反而拿不到 gt
+        Map<String, String> extra = lastRiskPath == null || lastRiskPath.isEmpty()
+                ? null : challengeHeaders(game);
+        lastChallengeHeaders = extra;
         JsonNode root = exchangeWithMode(HttpMethod.GET, url, query, null, cookie,
-                game, WEB_REFERER, null, challengeHeaders(game));
+                game, WEB_REFERER, null, extra);
         ensureOk(root);
         JsonNode data = root.path("data");
         Map<String, String> result = new LinkedHashMap<>();
@@ -222,7 +228,7 @@ public class MihoyoApiClient {
         String url = properties.getRecordBase() + CARD_API + "/verifyVerification";
         // 与 create 完全相同的挑战上下文，缺了会被判「验证未通过」
         JsonNode root = exchangeWithMode(HttpMethod.POST, url, "", json, cookie,
-                GameType.GENSHIN, WEB_REFERER, null, challengeHeaders(GameType.GENSHIN));
+                GameType.GENSHIN, WEB_REFERER, null, lastChallengeHeaders);
         int retcode = root.path("retcode").asInt(-1);
         if (retcode != 0) {
             throw new MihoyoApiException(retcode, root.path("message").asText(""));

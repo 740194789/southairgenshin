@@ -9452,10 +9452,8 @@
     }
 
     function openMihoyoVerify(auto) {
-        if (!state.profileUid) {
-            toast('请先在顶部添加或切换 UID 档案', 'error');
-            return;
-        }
+        // 不再要求必须选中 UID 档案：默认档案同样存有绑定，交给后端校验即可，
+        // 否则点「人机验证」只会弹一句提示、验证弹窗根本不出现
         if (!auto) {
             mihoyoVerifyRetried = false;
         }
@@ -9557,13 +9555,13 @@
                 return;
             }
             if (data && data.noNeed) {
-                close();
+                setStatus('米游社认为当前环境无需验证，正在重新读取数据…');
                 toast('米游社当前无需人机验证，正在重新读取数据');
                 retryNote();
                 return;
             }
             if (!data || !data.gt || !data.challenge) {
-                throw new Error('米游社没有返回验证参数');
+                throw new Error('米游社没有返回验证参数（可稍后再试，或改用扫码登录）');
             }
             challengeAt = Date.now();
             originChallenge = data.challenge;
@@ -9574,14 +9572,13 @@
                 }
                 box.innerHTML = '';
                 window.initGeetest({
+                    protocol: 'https://',
                     gt: data.gt,
                     challenge: data.challenge,
                     new_captcha: true,
-                    product: 'popup',
-                    offline: false,
-                    https: true,
-                    lang: 'zh-cn',
-                    api_server: 'api.geetest.com'
+                    product: 'bind',
+                    api_server: 'api.geetest.com',
+                    width: '100%'
                 }, function (captcha) {
                     captcha.onReady(function () {
                         captcha.verify();
@@ -9610,7 +9607,15 @@
                 }
                 return;
             }
-            box.textContent = '无法开始验证';
+            box.innerHTML = '<p class="empty">无法开始验证</p>'
+                + '<button class="btn btn-outline btn-sm" type="button" data-verify-retry>重新申请验证</button>';
+            var retryBtn = box.querySelector('[data-verify-retry]');
+            if (retryBtn) {
+                retryBtn.addEventListener('click', function () {
+                    close();
+                    openMihoyoVerify(false);
+                });
+            }
             setStatus(message);
         });
 
