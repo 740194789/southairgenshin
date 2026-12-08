@@ -58,6 +58,9 @@ public class MihoyoApiClient {
                     + "(KHTML, like Gecko) Version/4.0 Chrome/103.0.5060.129 Mobile Safari/537.36 miHoYoBBS/2.112.0";
     /** 签到接口使用独立盐值与旧式 DS（不含 body / query） */
     private static final String SIGN_DS_SALT = "9nQiU3AV0rJSIBWgdynfoGMGKaklfbM7";
+    /** App 客户端（client_type=2）使用的 DS 盐值：带 stoken 的会话走这条通道可以避开网页风控 */
+    private static final String APP_DS_SALT = "t0qEgfub6cvueAPgR5m9aQWWVciEer7v";
+    private static final int APP_CLIENT_TYPE = 2;
     /** 签到沿用一直可用的版本与 UA，不与战绩接口的新版本混用 */
     private static final String SIGN_APP_VERSION = "2.95.1";
     private static final String SIGN_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) miHoYoBBS/2.95.1";
@@ -102,7 +105,7 @@ public class MihoyoApiClient {
                 ? "/game_record/app/hkrpg/api/note"
                 : "/game_record/app/genshin/api/dailyNote";
         String url = properties.getRecordBase() + path + "?" + query;
-        JsonNode root = exchange(HttpMethod.GET, url, query, null, cookie, game, WEB_REFERER, challenge, false);
+        JsonNode root = recordRequest(HttpMethod.GET, url, query, null, cookie, game, challenge);
         ensureOk(root);
         return root.path("data");
     }
@@ -165,9 +168,8 @@ public class MihoyoApiClient {
     public Map<String, String> createVerification(String cookie, String game) {
         String query = "is_high=true";
         String url = properties.getRecordBase() + CARD_API + "/createVerification?" + query;
-        // 只有确实记下了被风控拒掉的请求时才声明上下文；凭空声明反而拿不到 gt
-        Map<String, String> extra = lastRiskPath == null || lastRiskPath.isEmpty()
-                ? null : challengeHeaders(game);
+        // 挑战上下文必须与 create 一致：verify 少了它会被判「验证已失效或未通过」
+        Map<String, String> extra = challengeHeaders(game);
         lastChallengeHeaders = extra;
         JsonNode root = exchangeWithMode(HttpMethod.GET, url, query, null, cookie,
                 game, WEB_REFERER, null, extra);
@@ -187,6 +189,11 @@ public class MihoyoApiClient {
         headers.put("x-rpc-challenge_trace", lastRiskTrace);
         headers.put("x-rpc-page", CHALLENGE_PAGE);
         return headers;
+    }
+
+    /** 是否已经记录到被风控拒掉的请求（用于验证前先制造一次真实的 5003 上下文） */
+    public boolean hasRiskContext() {
+        return lastRiskPath != null && !lastRiskPath.isEmpty();
     }
 
     /** 被风控拒掉的请求路径，没有记录时退回便笺路径 */
@@ -247,8 +254,8 @@ public class MihoyoApiClient {
         String query = "role_id=" + uid + "&server=" + server;
         String url = properties.getRecordBase()
                 + "/game_record/app/genshin/api/achievements?" + query;
-        JsonNode root = exchange(HttpMethod.GET, url, query, null, cookie,
-                GameType.GENSHIN, WEB_REFERER, challenge, false);
+        JsonNode root = recordRequest(HttpMethod.GET, url, query, null, cookie,
+                GameType.GENSHIN, challenge);
         ensureOk(root);
         return root.path("data");
     }
@@ -265,8 +272,8 @@ public class MihoyoApiClient {
         body.put("role_id", uid);
         body.put("server", server);
         String url = properties.getRecordBase() + "/game_record/app/genshin/api/character/list";
-        JsonNode root = exchange(HttpMethod.POST, url, "", toJson(body), cookie,
-                GameType.GENSHIN, WEB_REFERER, challenge, false);
+        JsonNode root = recordRequest(HttpMethod.POST, url, "", toJson(body), cookie,
+                GameType.GENSHIN, challenge);
         ensureOk(root);
         return root.path("data");
     }
@@ -285,8 +292,8 @@ public class MihoyoApiClient {
         body.put("server", server);
         body.putArray("character_ids").add(avatarId);
         String url = properties.getRecordBase() + "/game_record/app/genshin/api/character/detail";
-        JsonNode root = exchange(HttpMethod.POST, url, "", toJson(body), cookie,
-                GameType.GENSHIN, WEB_REFERER, challenge, false);
+        JsonNode root = recordRequest(HttpMethod.POST, url, "", toJson(body), cookie,
+                GameType.GENSHIN, challenge);
         ensureOk(root);
         return root.path("data");
     }
@@ -608,11 +615,63 @@ public class MihoyoApiClient {
     }
 
     /**
+     * 带 stoken 的账号优先尝试 App 通道：网页接口被风控（5003 / 1034）时，
+     * App 通道通常不需要人机验证。App 通道不可用或没有 stoken 时返回网页通道的原始结果。
+     */
+    private JsonNode recordRequest(HttpMethod method, String url, String query, String body,
+                                   String cookie, String game, String challenge) {
+        JsonNode root = exchangeWithMode(method, url, query, body, cookie, game,
+                WEB_REFERER, challenge, null);
+        if (!isRiskCode(root.path("retcode").asInt(0)) || cookieValue(cookie, "stoken").isEmpty()) {
+            return root;
+        }
+        JsonNode appRoot = exchangeApp(method, url, query, body, cookie, challenge);
+        if (appRoot != null && appRoot.path("retcode").asInt(-1) == 0) {
+            return appRoot;
+        }
+        return root;
+    }
+
+    private static boolean isRiskCode(int code) {
+        return code == 5003 || code == 1034 || code == 10035 || code == 10041;
+    }
+
+    /** App 通道请求：client_type=2 + App 盐值 + 移动端 UA */
+    private JsonNode exchangeApp(HttpMethod method, String url, String query, String body,
+                                 String cookie, String challenge) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        headers.setAccept(Collections.singletonList(MediaType.APPLICATION_JSON));
+        headers.set("Cookie", cookie);
+        headers.set("User-Agent", MOBILE_USER_AGENT);
+        headers.set("Referer", WEB_REFERER);
+        headers.set("Origin", "https://webstatic.mihoyo.com");
+        headers.set("DS", dsWith(APP_DS_SALT, query, body));
+        headers.set("x-rpc-app_version", MOBILE_APP_VERSION);
+        headers.set("x-rpc-client_type", String.valueOf(APP_CLIENT_TYPE));
+        headers.set("x-rpc-device_id", deviceId(cookie));
+        headers.set("x-rpc-channel", "miyousheluodi");
+        headers.set("x-rpc-platform", "2");
+        if (challenge != null && !challenge.isEmpty()) {
+            headers.set("x-rpc-challenge", challenge);
+        }
+        try {
+            ResponseEntity<String> result = restTemplate.exchange(java.net.URI.create(url), method,
+                    new HttpEntity<>(body, headers), String.class);
+            return tryParse(result.getBody());
+        } catch (RestClientResponseException e) {
+            return tryParse(e.getResponseBodyAsString());
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /**
      * 被风控拒掉时记下请求路径与 x-trace-id：人机验证要用它们声明「为哪个请求解封」。
      */
     private void rememberRisk(JsonNode root, HttpHeaders responseHeaders, String url) {
         int retcode = root.path("retcode").asInt(0);
-        if (retcode != 5003 && retcode != 1034 && retcode != 10035 && retcode != 10041) {
+        if (!isRiskCode(retcode)) {
             return;
         }
         String path = java.net.URI.create(url).getPath();
@@ -693,9 +752,13 @@ public class MihoyoApiClient {
      * r 为 6 位数字，q 为按参数名排序后的查询串；排序或格式不对容易被判风控（5003 / 1034）。
      */
     private String ds(String query, String body) {
+        return dsWith(properties.getSalt(), query, body);
+    }
+
+    private String dsWith(String salt, String query, String body) {
         long t = System.currentTimeMillis() / 1000;
         String r = String.valueOf(100001 + RANDOM.nextInt(100000));
-        String raw = "salt=" + properties.getSalt()
+        String raw = "salt=" + salt
                 + "&t=" + t
                 + "&r=" + r
                 + "&b=" + (body == null ? "" : body)

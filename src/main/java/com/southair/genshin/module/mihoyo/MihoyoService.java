@@ -160,9 +160,18 @@ public class MihoyoService {
     public Map<String, String> verification(Long userId, String game) {
         String type = GameType.normalize(game);
         MihoyoBinding binding = requireBinding(userId, type);
+        String cookie = cipher.decrypt(binding.getCookieCipher());
+        // 先制造一次真实的被拒请求，拿到它的路径与 x-trace-id 作为验证上下文；
+        // 没有上下文的验证提交会被米游社判成「验证已失效或未通过」
+        if (!apiClient.hasRiskContext() && !GameType.isStarRail(type)) {
+            try {
+                apiClient.characterList(binding.getUid(), binding.getServer(), cookie, null);
+            } catch (Exception ignored) {
+                // 这里只关心风控上下文，失败是预期结果
+            }
+        }
         try {
-            Map<String, String> result = apiClient.createVerification(
-                    cipher.decrypt(binding.getCookieCipher()), type);
+            Map<String, String> result = apiClient.createVerification(cookie, type);
             if (result.get("gt") == null || result.get("gt").isEmpty()
                     || result.get("challenge") == null || result.get("challenge").isEmpty()) {
                 // 米游社认为当前环境无需验证：直接让前端重试便笺
