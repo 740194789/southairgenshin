@@ -64,6 +64,9 @@ public class MihoyoApiClient {
     /** 签到沿用一直可用的版本与 UA，不与战绩接口的新版本混用 */
     private static final String SIGN_APP_VERSION = "2.95.1";
     private static final String SIGN_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) miHoYoBBS/2.95.1";
+    /** 战绩接口用桌面 Chrome UA（与 client_type=5 配套，社区实测无风控的组合） */
+    private static final String DESKTOP_USER_AGENT =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36";
     private static final char[] RANDOM_CHARS =
             "0123456789abcdefghijklmnopqrstuvwxyz".toCharArray();
     private static final SecureRandom RANDOM = new SecureRandom();
@@ -563,7 +566,7 @@ public class MihoyoApiClient {
         headers.setContentType(MediaType.APPLICATION_JSON);
         headers.setAccept(Collections.singletonList(MediaType.APPLICATION_JSON));
         headers.set("Cookie", cookie);
-        headers.set("User-Agent", properties.getUserAgent());
+        headers.set("User-Agent", DESKTOP_USER_AGENT);
         headers.set("Referer", referer);
         headers.set("Origin", "https://webstatic.mihoyo.com");
         headers.set("DS", ds(query, body));
@@ -571,7 +574,12 @@ public class MihoyoApiClient {
         headers.set("x-rpc-client_type", String.valueOf(properties.getClientType()));
         // 设备 ID 必须稳定：每次请求都换 UUID 会被米游社判定为异常环境（5003）
         headers.set("x-rpc-device_id", deviceId(cookie));
-        // 不再上报 device_fp：随机生成的指纹与账号不匹配，反而会触发 5003 风控
+        // 设备指纹按官方 getFp 注册，缺失时降级为不带（风控会明显变严）
+        String deviceFp = deviceFp(cookie);
+        if (deviceFp != null && !deviceFp.isEmpty()) {
+            headers.set("x-rpc-device_fp", deviceFp);
+        }
+        headers.set("x-rpc-platform", "4");
         headers.set("x-rpc-channel", "miyousheluodi");
         if (extra != null) {
             for (Map.Entry<String, String> entry : extra.entrySet()) {
@@ -877,33 +885,67 @@ public class MihoyoApiClient {
 
     /** 调官方 getFp 换取 device_fp，失败返回 null（不影响主流程） */
     private String requestDeviceFp(String bbsDeviceId) {
+        String deviceUuid = bbsDeviceId.toUpperCase();
         ObjectNode body = objectMapper.createObjectNode();
-        body.put("device_id", randomHex(16));
-        body.put("seed_id", UUID.randomUUID().toString());
+        body.put("seed_id", randomHex(16));
+        body.put("device_id", deviceUuid);
+        // 注册口径固定 platform=1（请求头里用 x-rpc-platform=4，两者不冲突）
+        body.put("platform", "1");
         body.put("seed_time", String.valueOf(System.currentTimeMillis()));
-        body.put("platform", "2");
-        body.put("device_fp", randomHex(13));
+        body.put("ext_fields", iosExtFields(deviceUuid));
         body.put("app_name", "bbs_cn");
-        body.put("bbs_device_id", bbsDeviceId);
-        try {
-            body.put("ext_fields", objectMapper.writeValueAsString(androidExtFields()));
-        } catch (Exception e) {
-            return null;
-        }
+        body.put("device_fp", "38d7ee834d1e9");
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
         headers.setAccept(Collections.singletonList(MediaType.APPLICATION_JSON));
+        headers.set("Referer", "https://act.mihoyo.com/");
+        headers.set("User-Agent", DESKTOP_USER_AGENT);
         try {
             ResponseEntity<String> response = restTemplate.exchange(DEVICE_FP_URL,
                     HttpMethod.POST, new HttpEntity<>(body.toString(), headers), String.class);
             JsonNode root = tryParse(response.getBody());
-            if (root == null) {
+            if (root == null || root.path("retcode").asInt(-1) != 0) {
                 return null;
             }
-            String fp = root.path("data").path("device_fp").asText("");
-            return fp.isEmpty() ? null : fp;
+            // 只有 retcode=0 不够：FP 服务还可能返回 data.code=403
+            JsonNode data = root.path("data");
+            if (data.path("code").asInt(0) != 200) {
+                return null;
+            }
+            String fp = data.path("device_fp").asText("");
+            return fp.matches("[a-zA-Z0-9]{6,100}") ? fp : null;
         } catch (Exception e) {
             return null;
+        }
+    }
+
+    /** getFp 的 ext_fields 模板：固定的一套兼容参数（不是本机真实硬件读数） */
+    private String iosExtFields(String deviceUuid) {
+        ObjectNode ext = objectMapper.createObjectNode();
+        ext.put("proxyStatus", "0");
+        ext.put("accelerometer", "-0.159515x-0.830887x-0.682495");
+        ext.put("ramCapacity", "3746");
+        ext.put("IDFV", deviceUuid);
+        ext.put("gyroscope", "-0.191951x-0.112927x0.632637");
+        ext.put("isJailBreak", "0");
+        ext.put("model", "iPhone12,5");
+        ext.put("ramRemain", "115");
+        ext.put("chargeStatus", "1");
+        ext.put("networkType", "WIFI");
+        ext.put("vendor", "--");
+        ext.put("osVersion", "17.0.2");
+        ext.put("batteryStatus", "50");
+        ext.put("screenSize", "414×896");
+        ext.put("cpuCores", "6");
+        ext.put("appMemory", "55");
+        ext.put("romCapacity", "488153");
+        ext.put("romRemain", "157348");
+        ext.put("cpuType", "CPU_TYPE_ARM64");
+        ext.put("magnetometer", "-84.426331x-89.708435x-37.117889");
+        try {
+            return objectMapper.writeValueAsString(ext);
+        } catch (Exception e) {
+            return "{}";
         }
     }
 

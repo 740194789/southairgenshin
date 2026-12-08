@@ -3015,9 +3015,11 @@
                 + ' · 资源明细见「资源」页</p></div>'
                 + '</div>'
                 + '<div id="stats-character" class="stats-character">'
-                + '<div class="loading">加载角色面板…</div></div>';
+                + '<div class="loading">加载角色面板…</div></div>'
+                + '<div id="stats-achievement" class="stats-achievement"></div>';
 
             loadCharacterPanel();
+            loadStatsAchievements();
         }).catch(function (err) {
             if (state.token) {
                 el.innerHTML = errorHtml(err);
@@ -3025,8 +3027,67 @@
         });
     }
 
-    /* ---------------- 角色面板 / 已装备圣遗物 ---------------- */
+    /* 统计页里的成就概览：让“成就”在统计页也能一眼看到 */
+    function loadStatsAchievements() {
+        var box = $('#stats-achievement');
+        if (!box) {
+            return;
+        }
+        if (state.game !== 'genshin') {
+            box.innerHTML = '';
+            return;
+        }
+        box.innerHTML = '<div class="loading">加载成就概览…</div>';
+        achState.manual = loadAchievementManual();
+        Promise.all([
+            loadAchievementCatalog(),
+            state.profileUid
+                ? api('/api/mihoyo/achievements').catch(function () {
+                    return null;
+                })
+                : Promise.resolve(null)
+        ]).then(function (results) {
+            if (!$('#stats-achievement')) {
+                return;
+            }
+            applyAchievementCatalog(results[0]);
+            achState.status = extractAchievementStatus(results[1]);
+            achState.synced = !!results[1];
+            renderStatsAchievements(box);
+        }).catch(function () {
+            box.innerHTML = '';
+        });
+    }
 
+    function renderStatsAchievements(box) {
+        var all = achState.all;
+        var done = all.filter(function (item) {
+            return achievementDone(item.id);
+        }).length;
+        var percent = all.length ? Math.round(done * 100 / all.length) : 0;
+        var primos = all.reduce(function (sum, item) {
+            return sum + achievementPrimos(item);
+        }, 0);
+        box.innerHTML = '<div class="section-head"><h3>成就概览</h3>'
+            + '<span>共 ' + fmt(all.length) + ' 项 · 完成度 ' + percent + '%</span>'
+            + '<button class="btn btn-text btn-sm" type="button" id="stats-ach-open">打开成就页</button></div>'
+            + '<div class="stat-grid">'
+            + statCard('全部成就', fmt(all.length), '原神成就图鉴')
+            + statCard('已完成', fmt(done), '完成度 ' + percent + '%', 'gold')
+            + statCard('未完成', fmt(all.length - done), '')
+            + statCard('成就原石', fmt(primos), '按图鉴奖励统计')
+            + '</div>'
+            + (achState.synced ? '' : '<p class="ach-banner">未同步：到「成就」页点「同步成就」后显示真实完成度，'
+                + '未同步时按本机手动标记统计。</p>');
+        var open = $('#stats-ach-open', box);
+        if (open) {
+            open.addEventListener('click', function () {
+                switchView('achievements');
+            });
+        }
+    }
+
+    /* ---------------- 角色面板 / 已装备圣遗物 ---------------- */
     var charPanelState = { list: null, avatarId: null, detail: null, scoreMode: 'cv' };
     var PANEL_TARGET_DEFAULT = { cr: 60, cd: 120, atk: 2000, hp: 30000, def: 2000, er: 120, em: 100 };
 
