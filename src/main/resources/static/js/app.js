@@ -4276,6 +4276,44 @@
         });
     }
 
+    /**
+     * 米游社只给「系列完成度」。100% 的系列说明该系列下所有成就都已完成，
+     * 0% 说明一条都没做，这两种可以安全推断，剩下的留给手动勾选。
+     */
+    function applySeriesInference() {
+        var series = achState.series || [];
+        if (!series.length || !achState.categories.length) {
+            return 0;
+        }
+        var byName = {};
+        series.forEach(function (item) {
+            byName[item.name] = item;
+        });
+        var changed = 0;
+        achState.categories.forEach(function (category) {
+            var matched = byName[category.name];
+            if (!matched) {
+                return;
+            }
+            var allDone = matched.percentage >= 100;
+            var allUndone = matched.percentage <= 0;
+            if (!allDone && !allUndone) {
+                return;
+            }
+            category.items.forEach(function (item) {
+                if (achievementDone(item.id) === allDone) {
+                    return;
+                }
+                achState.manual[item.id] = allDone;
+                changed++;
+            });
+        });
+        if (changed) {
+            saveAchievementManual();
+        }
+        return changed;
+    }
+
     function achievementManualKey() {
         return 'sg_ach_manual_' + storageUser() + '_' + profileGame();
     }
@@ -4368,15 +4406,19 @@
             achState.status = extractAchievementStatus(data);
             achState.series = extractAchievementSeries(data);
             achState.synced = !!data;
+            // 满进度 / 零进度的系列直接推断成已勾选，减少手工量
+            var inferred = applySeriesInference();
             renderAchievements(el);
             var matched = achState.all.filter(function (item) {
                 return achievementDone(item.id);
             }).length;
+            var seriesCount = (achState.series || []).length;
             if (achState.all.length && matched === 0) {
-                var seriesCount = (achState.series || []).length;
                 toast(seriesCount
                     ? '已同步 ' + seriesCount + ' 个成就系列的进度；米游社未提供逐条完成状态，可继续用「标记完成」'
                     : '已同步，但米游社没有返回成就数据', 'error');
+            } else if (inferred > 0) {
+                toast('已同步 ' + seriesCount + ' 个系列，按满进度自动勾选 ' + fmt(inferred) + ' 条成就');
             } else {
                 toast('成就状态已同步：已完成 ' + fmt(matched) + ' 项');
             }
