@@ -173,27 +173,40 @@ public class MihoyoApiClient {
      * 失败（-1 / 10306）再依次退化为「只声明目标接口」「完全不带」，避免每次都要用户重滑。</p>
      */
     public String verifyVerification(String cookie, String challenge, String validate, String seccode) {
-        ObjectNode body = objectMapper.createObjectNode();
-        body.put("geetest_challenge", challenge);
-        body.put("geetest_validate", validate);
-        body.put("geetest_seccode", seccode);
-        String json;
-        try {
-            json = objectMapper.writeValueAsString(body);
-        } catch (Exception e) {
-            throw new BusinessException(500, "生成验证请求失败");
+        String cleanChallenge = challenge == null ? "" : challenge.trim();
+        String cleanValidate = validate == null ? "" : validate.trim();
+        // 极验不同版本返回的 seccode 格式不同：先用组件原样值，再退回约定的 validate|jordan
+        java.util.List<String> seccodes = new ArrayList<>();
+        if (seccode != null && !seccode.trim().isEmpty()) {
+            seccodes.add(seccode.trim());
+        }
+        String jordan = cleanValidate + "|jordan";
+        if (!seccodes.contains(jordan)) {
+            seccodes.add(jordan);
         }
         String url = properties.getRecordBase() + CARD_API + "/verifyVerification";
         JsonNode last = null;
-        for (int mode = 1; mode <= 3; mode++) {
-            last = exchangeWithMode(HttpMethod.POST, url, "", json, cookie,
-                    GameType.GENSHIN, WEB_REFERER, null, mode);
-            int retcode = last.path("retcode").asInt(-1);
-            if (retcode == 0) {
-                return last.path("data").path("challenge").asText("");
+        for (String code : seccodes) {
+            ObjectNode body = objectMapper.createObjectNode();
+            body.put("geetest_challenge", cleanChallenge);
+            body.put("geetest_validate", cleanValidate);
+            body.put("geetest_seccode", code);
+            String json;
+            try {
+                json = objectMapper.writeValueAsString(body);
+            } catch (Exception e) {
+                throw new BusinessException(500, "生成验证请求失败");
             }
-            if (retcode != -1 && retcode != 10306) {
-                break;
+            for (int mode : new int[]{4, 1}) {
+                last = exchangeWithMode(HttpMethod.POST, url, "", json, cookie,
+                        GameType.GENSHIN, WEB_REFERER, null, mode);
+                int retcode = last.path("retcode").asInt(-1);
+                if (retcode == 0) {
+                    return last.path("data").path("challenge").asText("");
+                }
+                if (retcode != -1 && retcode != 10306) {
+                    throw new MihoyoApiException(retcode, last.path("message").asText(""));
+                }
             }
         }
         throw new MihoyoApiException(last.path("retcode").asInt(-1), last.path("message").asText(""));
@@ -498,20 +511,22 @@ public class MihoyoApiClient {
     }
 
     /**
-     * verifyMode：0 普通请求；1 验证请求带目标接口 + trace；2 只带目标接口；3 完全不带挑战上下文。
+     * verifyMode：0 普通请求；1-3 移动端验证请求（带目标接口 + challenge_game / 只带路径 / 都不带）；
+     * 4-6 网页端验证请求（同样三种组合）。不同账号对 UA 与挑战上下文的要求不同，逐级尝试。
      */
     private JsonNode exchangeWithMode(HttpMethod method, String url, String query, String body,
                                       String cookie, String game, String referer,
                                       String challenge, int verifyMode) {
+        boolean mobileVerify = verifyMode >= 1 && verifyMode <= 3;
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
         headers.setAccept(Collections.singletonList(MediaType.APPLICATION_JSON));
         headers.set("Cookie", cookie);
-        headers.set("User-Agent", verifyMode > 0 ? MOBILE_USER_AGENT : properties.getUserAgent());
+        headers.set("User-Agent", mobileVerify ? MOBILE_USER_AGENT : properties.getUserAgent());
         headers.set("Referer", referer);
         headers.set("Origin", "https://webstatic.mihoyo.com");
         headers.set("DS", ds(query, body));
-        headers.set("x-rpc-app_version", verifyMode > 0 ? MOBILE_APP_VERSION : properties.getAppVersion());
+        headers.set("x-rpc-app_version", mobileVerify ? MOBILE_APP_VERSION : properties.getAppVersion());
         headers.set("x-rpc-client_type", String.valueOf(properties.getClientType()));
         // 设备 ID 必须稳定：每次请求都换 UUID 会被米游社判定为异常环境（5003）
         headers.set("x-rpc-device_id", deviceId(cookie));
@@ -522,13 +537,14 @@ public class MihoyoApiClient {
             headers.set("x-rpc-sys_version", "13");
         }
         headers.set("x-rpc-channel", "miyousheluodi");
-        // 验证请求按官方战绩工具的口径：相对路径 + challenge_game；失败再逐级去掉
         if (verifyMode > 0) {
-            headers.set("X-Requested-With", "com.mihoyo.hyperion");
-            if (verifyMode <= 2) {
+            if (mobileVerify) {
+                headers.set("X-Requested-With", "com.mihoyo.hyperion");
+            }
+            if (verifyMode <= 2 || verifyMode == 4 || verifyMode == 5) {
                 headers.set("x-rpc-challenge_path", challengePath(game));
             }
-            if (verifyMode == 1) {
+            if (verifyMode == 1 || verifyMode == 4) {
                 headers.set("x-rpc-challenge_game", "2");
             }
         }

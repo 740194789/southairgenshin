@@ -186,8 +186,8 @@ public class MihoyoService {
                 || validate == null || validate.trim().isEmpty()) {
             throw new BusinessException("验证参数不完整，请重新完成人机验证");
         }
-        // 官方战绩工具固定提交 validate|jordan，极验返回的 seccode 不直接用
-        String seccodeValue = validate.trim() + "|jordan";
+        // 极验组件的 seccode 原样提交；客户端在失败时会再尝试 validate|jordan
+        String seccodeValue = seccode == null ? "" : seccode.trim();
         String token;
         try {
             token = apiClient.verifyVerification(cipher.decrypt(binding.getCookieCipher()),
