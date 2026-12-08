@@ -3013,6 +3013,9 @@
                 + '<p class="sub">' + esc(name) + ' · 合计可抽 <strong>' + fmt(resource.totalPulls || 0)
                 + '</strong> 抽 · 总资产 ' + fmt(resource.totalPrimogems || 0) + ' ' + esc(g.currency)
                 + ' · 资源明细见「资源」页</p></div>'
+                + '<div class="head-actions">'
+                + '<button class="btn btn-outline btn-sm" id="stats-ach-jump" type="button">成就</button>'
+                + '</div>'
                 + '</div>'
                 + '<div id="stats-character" class="stats-character">'
                 + '<div class="loading">加载角色面板…</div></div>'
@@ -3020,6 +3023,12 @@
 
             loadCharacterPanel();
             loadStatsAchievements();
+            var achJump = $('#stats-ach-jump');
+            if (achJump) {
+                achJump.addEventListener('click', function () {
+                    switchView('achievements');
+                });
+            }
         }).catch(function (err) {
             if (state.token) {
                 el.innerHTML = errorHtml(err);
@@ -4441,6 +4450,7 @@
                 ? '<button class="btn btn-primary btn-sm" id="ach-sync" type="button">同步成就</button>'
                 : '<button class="btn btn-primary btn-sm" id="ach-add-uid" type="button">添加 UID 档案</button>')
             + '<button class="btn btn-text btn-sm" id="ach-refresh" type="button">刷新图鉴</button>'
+            + '<button class="btn btn-text btn-sm" id="ach-back" type="button">返回统计</button>'
             + '</div></div>';
 
         html += '<div class="stat-grid">'
@@ -4488,6 +4498,12 @@
 
         html += '<div class="ach-list" id="ach-list">' + achievementListHtml() + '</div>';
         el.innerHTML = html;
+        var back = $('#ach-back', el);
+        if (back) {
+            back.addEventListener('click', function () {
+                switchView('stats');
+            });
+        }
     }
 
     /* ---------------- 抽卡记录 ---------------- */

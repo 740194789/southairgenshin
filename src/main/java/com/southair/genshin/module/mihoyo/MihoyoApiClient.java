@@ -254,10 +254,13 @@ public class MihoyoApiClient {
     }
 
     public JsonNode achievements(String uid, String server, String cookie, String challenge) {
-        String query = "role_id=" + uid + "&server=" + server;
+        // 成就接口是 POST /api/achievement（GET /api/achievements 已下线，会 404）
+        ObjectNode body = objectMapper.createObjectNode();
+        body.put("role_id", uid);
+        body.put("server", server);
         String url = properties.getRecordBase()
-                + "/game_record/app/genshin/api/achievements?" + query;
-        JsonNode root = recordRequest(HttpMethod.GET, url, query, null, cookie,
+                + "/game_record/app/genshin/api/achievement";
+        JsonNode root = recordRequest(HttpMethod.POST, url, "", toJson(body), cookie,
                 GameType.GENSHIN, challenge);
         ensureOk(root);
         return root.path("data");
