@@ -124,12 +124,6 @@ public class MihoyoApiClient {
         headers.set("x-rpc-app_version", MOBILE_APP_VERSION);
         headers.set("x-rpc-client_type", String.valueOf(properties.getClientType()));
         headers.set("x-rpc-device_id", deviceId(cookie));
-        String deviceFp = deviceFp(cookie);
-        if (!deviceFp.isEmpty()) {
-            headers.set("x-rpc-device_fp", deviceFp);
-            headers.set("x-rpc-device_name", "PC");
-            headers.set("x-rpc-sys_version", "13");
-        }
         headers.set("x-rpc-channel", "miyousheluodi");
 
         HttpEntity<String> entity = new HttpEntity<>(headers);
@@ -530,12 +524,7 @@ public class MihoyoApiClient {
         headers.set("x-rpc-client_type", String.valueOf(properties.getClientType()));
         // 设备 ID 必须稳定：每次请求都换 UUID 会被米游社判定为异常环境（5003）
         headers.set("x-rpc-device_id", deviceId(cookie));
-        String deviceFp = deviceFp(cookie);
-        if (!deviceFp.isEmpty()) {
-            headers.set("x-rpc-device_fp", deviceFp);
-            headers.set("x-rpc-device_name", "PC");
-            headers.set("x-rpc-sys_version", "13");
-        }
+        // 不再上报 device_fp：随机生成的指纹与账号不匹配，反而会触发 5003 风控
         headers.set("x-rpc-channel", "miyousheluodi");
         if (verifyMode > 0) {
             if (mobileVerify) {
@@ -595,10 +584,6 @@ public class MihoyoApiClient {
         headers.set("x-rpc-app_version", SIGN_APP_VERSION);
         headers.set("x-rpc-client_type", String.valueOf(properties.getClientType()));
         headers.set("x-rpc-device_id", deviceId(cookie));
-        String deviceFp = deviceFp(cookie);
-        if (!deviceFp.isEmpty()) {
-            headers.set("x-rpc-device_fp", deviceFp);
-        }
         headers.set("x-rpc-channel", "miyousheluodi");
         headers.set("x-rpc-platform", "1");
         headers.set("x-rpc-signgame", GameType.isStarRail(game) ? "hkrpg" : "hk4e");
