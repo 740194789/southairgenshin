@@ -6207,6 +6207,51 @@ body[data-view="settings"] {
     gap: 8px;
 }
 
+/* 成就系列进度：来自米游社的「系列完成度」 */
+.ach-series {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 10px;
+    margin-bottom: 18px;
+}
+
+.ach-series-item {
+    padding: 10px 12px;
+    border-radius: 12px;
+    border: 1px solid var(--line);
+    background: rgba(255, 255, 255, 0.025);
+}
+
+.ach-series-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12.5px;
+    color: var(--text);
+}
+
+.ach-series-head em {
+    font-style: normal;
+    color: var(--gold-2);
+    font-size: 12px;
+}
+
+.ach-series-bar {
+    margin-top: 7px;
+    height: 5px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.08);
+    overflow: hidden;
+}
+
+.ach-series-bar i {
+    display: block;
+    height: 100%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, var(--gold-2), var(--sand-crimson-2));
+}
+
 .ach-item {
     display: grid;
     grid-template-columns: 30px minmax(0, 1fr) auto;

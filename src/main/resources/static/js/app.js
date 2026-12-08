@@ -4091,6 +4091,7 @@
         categories: [],
         all: [],
         status: {},
+        series: [],
         manual: {},
         synced: false,
         category: '',
@@ -4121,6 +4122,7 @@
         Promise.all([catalogTask, statusTask]).then(function (results) {
             applyAchievementCatalog(results[0]);
             achState.status = extractAchievementStatus(results[1]);
+            achState.series = extractAchievementSeries(results[1]);
             achState.synced = !!results[1];
             bindAchievements(el);
             renderAchievements(el, compact);
@@ -4230,13 +4232,23 @@
         return map;
 
         function readStatusItem(item) {
+            if (!item || typeof item !== 'object') {
+                return;
+            }
             var id = item.id || item.achievement_id || item.achievementId;
             if (!id) {
                 return;
             }
+            // 米游社现在返回 { id, name, percentage, finish_num }：percentage=100 即已完成
+            var percentage = Number(item.percentage);
+            var finishNum = Number(item.finish_num);
             var status = item.status;
             var done = item.finished === true
                 || item.is_finished === true
+                || item.done === true
+                || item.achieved === true
+                || (isFinite(percentage) && percentage >= 100)
+                || (isFinite(finishNum) && finishNum > 0 && !isFinite(percentage))
                 || status === true
                 || status === 2
                 || status === 'FINISHED'
@@ -4244,6 +4256,24 @@
                 || status === 'SUCCESS';
             map[String(id)] = done;
         }
+    }
+
+    /** 米游社返回的是「成就系列」进度（name/percentage/finish_num），单独存一份用于展示 */
+    function extractAchievementSeries(data) {
+        var list = data && (data.list || data.achievement_list || data.achievements || data.items);
+        if (!Array.isArray(list)) {
+            return [];
+        }
+        return list.filter(function (item) {
+            return item && typeof item === 'object' && (item.name || item.percentage !== undefined);
+        }).map(function (item) {
+            return {
+                id: String(item.id || ''),
+                name: item.name || item.title || '未命名系列',
+                percentage: Number(item.percentage) || 0,
+                finishNum: Number(item.finish_num) || 0
+            };
+        });
     }
 
     function achievementManualKey() {
@@ -4336,9 +4366,20 @@
         // 手动同步必须绕过服务端 5 分钟缓存
         api('/api/mihoyo/achievements?force=true').then(function (data) {
             achState.status = extractAchievementStatus(data);
+            achState.series = extractAchievementSeries(data);
             achState.synced = !!data;
             renderAchievements(el);
-            toast('成就状态已同步');
+            var matched = achState.all.filter(function (item) {
+                return achievementDone(item.id);
+            }).length;
+            if (achState.all.length && matched === 0) {
+                var seriesCount = (achState.series || []).length;
+                toast(seriesCount
+                    ? '已同步 ' + seriesCount + ' 个成就系列的进度；米游社未提供逐条完成状态，可继续用「标记完成」'
+                    : '已同步，但米游社没有返回成就数据', 'error');
+            } else {
+                toast('成就状态已同步：已完成 ' + fmt(matched) + ' 项');
+            }
         }).catch(function (err) {
             toast(err.message || '成就同步失败', 'error');
         }).then(function () {
@@ -4466,6 +4507,19 @@
             + statCard('未完成', fmt(all.length - done), hidden ? '含隐藏 ' + hidden + ' 项' : '')
             + statCard('成就原石', fmt(primos), '按图鉴奖励统计')
             + '</div>';
+
+        if (achState.series && achState.series.length) {
+            html += '<div class="section-head"><h3>成就系列</h3>'
+                + '<span>共 ' + achState.series.length + ' 个系列 · 来自米游社</span></div>'
+                + '<div class="ach-series">' + achState.series.map(function (series) {
+                    var value = Math.max(0, Math.min(100, series.percentage));
+                    return '<div class="ach-series-item">'
+                        + '<div class="ach-series-head"><span>' + esc(series.name) + '</span>'
+                        + '<em>' + series.percentage + '%</em></div>'
+                        + '<div class="ach-series-bar"><i style="width:' + value + '%"></i></div>'
+                        + '</div>';
+                }).join('') + '</div>';
+        }
 
         var categories = [{ id: '', name: '全部', count: all.length }].concat(
             achState.categories.map(function (category) {
