@@ -43,9 +43,12 @@ public class MihoyoApiClient {
     private static final String DEVICE_FP_URL = "https://public-data-api.mihoyo.com/device-fp/api/getFp";
     private static final String CARD_API = "/game_record/app/card/wapi";
     private static final String DAILY_NOTE_PATH = "/game_record/app/genshin/api/dailyNote";
-    /** 人机验证声明的目标接口：与业务请求同一路径（相对路径） */
-    private static final String CHALLENGE_PATH = "/game_record/app/genshin/api/dailyNote";
-    private static final String CHALLENGE_PATH_STARRAIL = "/game_record/app/hkrpg/api/note";
+    /** 人机验证声明的目标接口：去掉 /game_record 前缀的相对路径（官方口径） */
+    private static final String CHALLENGE_PATH = "/app/genshin/api/dailyNote";
+    private static final String CHALLENGE_PATH_STARRAIL = "/app/hkrpg/api/note";
+    /** 人机验证与业务请求的挑战头：只在 create / verify 两步上出现 */
+    private static final String CHALLENGE_GAME = "2";
+    private static final String CHALLENGE_PAGE = "/ys";
     /** 便笺组件接口：被风控（5003 / 1034）时的免验证兜底，只需要 stoken */
     private static final String WIDGET_PATH = "/game_record/app/genshin/aapi/widget/v2?game_id=2";
     /** 验证 / 组件接口使用的移动端版本与 UA，与战绩网页端不同 */
@@ -63,6 +66,10 @@ public class MihoyoApiClient {
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private final Map<String, String> deviceFpCache = new ConcurrentHashMap<>();
+
+    /** 最近一次被风控拒掉的请求：路径与 x-trace-id，人机验证时要用它声明「为哪个请求解封」 */
+    private volatile String lastRiskPath = "";
+    private volatile String lastRiskTrace = "";
 
     private final MihoyoProperties properties;
     private final ObjectMapper objectMapper;
@@ -145,18 +152,45 @@ public class MihoyoApiClient {
 
     /**
      * 申请人机验证参数：返回极验的 gt 与 challenge。
+     *
+     * <p>必须带上「挑战上下文」四件套声明本次验证是为哪个被风控拒掉的请求解封，
+     * 否则提交验证结果时米游社一律返回 -1 / 10306。<p>
      */
     public Map<String, String> createVerification(String cookie) {
+        return createVerification(cookie, GameType.GENSHIN);
+    }
+
+    public Map<String, String> createVerification(String cookie, String game) {
         String query = "is_high=true";
         String url = properties.getRecordBase() + CARD_API + "/createVerification?" + query;
-        JsonNode root = exchange(HttpMethod.GET, url, query, null, cookie,
-                GameType.GENSHIN, WEB_REFERER, null, true);
+        JsonNode root = exchangeWithMode(HttpMethod.GET, url, query, null, cookie,
+                game, WEB_REFERER, null, challengeHeaders(game));
         ensureOk(root);
         JsonNode data = root.path("data");
         Map<String, String> result = new LinkedHashMap<>();
         result.put("gt", data.path("gt").asText(""));
         result.put("challenge", data.path("challenge").asText(""));
         return result;
+    }
+
+    /** 人机验证的挑战上下文：create 与 verify 两步必须完全一致 */
+    private Map<String, String> challengeHeaders(String game) {
+        Map<String, String> headers = new LinkedHashMap<>();
+        headers.put("x-rpc-challenge_game", CHALLENGE_GAME);
+        headers.put("x-rpc-challenge_path", riskPath(game));
+        headers.put("x-rpc-challenge_trace", lastRiskTrace);
+        headers.put("x-rpc-page", CHALLENGE_PAGE);
+        return headers;
+    }
+
+    /** 被风控拒掉的请求路径，没有记录时退回便笺路径 */
+    public String riskPath(String game) {
+        String path = lastRiskPath;
+        return path == null || path.isEmpty() ? challengePath(game) : path;
+    }
+
+    public String riskTrace() {
+        return lastRiskTrace == null ? "" : lastRiskTrace;
     }
 
     /**
@@ -186,8 +220,9 @@ public class MihoyoApiClient {
             throw new BusinessException(500, "生成验证请求失败");
         }
         String url = properties.getRecordBase() + CARD_API + "/verifyVerification";
-        JsonNode root = exchange(HttpMethod.POST, url, "", json, cookie,
-                GameType.GENSHIN, WEB_REFERER, null, false);
+        // 与 create 完全相同的挑战上下文，缺了会被判「验证未通过」
+        JsonNode root = exchangeWithMode(HttpMethod.POST, url, "", json, cookie,
+                GameType.GENSHIN, WEB_REFERER, null, challengeHeaders(GameType.GENSHIN));
         int retcode = root.path("retcode").asInt(-1);
         if (retcode != 0) {
             throw new MihoyoApiException(retcode, root.path("message").asText(""));
@@ -199,11 +234,15 @@ public class MihoyoApiClient {
      * 获取原神成就完成状态。官方只返回完成情况，名称与描述由前端图鉴补全。
      */
     public JsonNode achievements(String uid, String server, String cookie) {
+        return achievements(uid, server, cookie, null);
+    }
+
+    public JsonNode achievements(String uid, String server, String cookie, String challenge) {
         String query = "role_id=" + uid + "&server=" + server;
         String url = properties.getRecordBase()
                 + "/game_record/app/genshin/api/achievements?" + query;
         JsonNode root = exchange(HttpMethod.GET, url, query, null, cookie,
-                GameType.GENSHIN, WEB_REFERER);
+                GameType.GENSHIN, WEB_REFERER, challenge, false);
         ensureOk(root);
         return root.path("data");
     }
@@ -212,12 +251,16 @@ public class MihoyoApiClient {
      * 已拥有角色列表。官方接口要求 POST，body 传 role_id 与 server。
      */
     public JsonNode characterList(String uid, String server, String cookie) {
+        return characterList(uid, server, cookie, null);
+    }
+
+    public JsonNode characterList(String uid, String server, String cookie, String challenge) {
         ObjectNode body = objectMapper.createObjectNode();
         body.put("role_id", uid);
         body.put("server", server);
         String url = properties.getRecordBase() + "/game_record/app/genshin/api/character/list";
         JsonNode root = exchange(HttpMethod.POST, url, "", toJson(body), cookie,
-                GameType.GENSHIN, WEB_REFERER);
+                GameType.GENSHIN, WEB_REFERER, challenge, false);
         ensureOk(root);
         return root.path("data");
     }
@@ -226,13 +269,18 @@ public class MihoyoApiClient {
      * 单个角色详情：面板属性、武器、已装备圣遗物与技能。
      */
     public JsonNode characterDetail(String uid, String server, String cookie, long avatarId) {
+        return characterDetail(uid, server, cookie, avatarId, null);
+    }
+
+    public JsonNode characterDetail(String uid, String server, String cookie, long avatarId,
+                                    String challenge) {
         ObjectNode body = objectMapper.createObjectNode();
         body.put("role_id", uid);
         body.put("server", server);
         body.putArray("character_ids").add(avatarId);
         String url = properties.getRecordBase() + "/game_record/app/genshin/api/character/detail";
         JsonNode root = exchange(HttpMethod.POST, url, "", toJson(body), cookie,
-                GameType.GENSHIN, WEB_REFERER);
+                GameType.GENSHIN, WEB_REFERER, challenge, false);
         ensureOk(root);
         return root.path("data");
     }
@@ -483,67 +531,59 @@ public class MihoyoApiClient {
 
     private JsonNode exchange(HttpMethod method, String url, String query, String body,
                               String cookie, String game, String referer) {
-        return exchangeWithMode(method, url, query, body, cookie, game, referer, null, 0);
+        return exchangeWithMode(method, url, query, body, cookie, game, referer, null, null);
     }
 
     private JsonNode exchange(HttpMethod method, String url, String query, String body,
                               String cookie, String game, String referer,
-                              String challenge, boolean verification) {
-        return exchangeWithMode(method, url, query, body, cookie, game, referer,
-                challenge, verification ? 1 : 0);
+                              String challenge, boolean ignored) {
+        return exchangeWithMode(method, url, query, body, cookie, game, referer, challenge, null);
     }
 
     /**
-     * verifyMode：0 普通请求；1-3 移动端验证请求（带目标接口 + challenge_game / 只带路径 / 都不带）；
-     * 4-6 网页端验证请求（同样三种组合）。不同账号对 UA 与挑战上下文的要求不同，逐级尝试。
+     * 通用请求。extra 为额外请求头（人机验证的挑战上下文四件套），业务请求传 null。
      */
     private JsonNode exchangeWithMode(HttpMethod method, String url, String query, String body,
                                       String cookie, String game, String referer,
-                                      String challenge, int verifyMode) {
-        boolean mobileVerify = verifyMode >= 1 && verifyMode <= 3;
+                                      String challenge, Map<String, String> extra) {
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
         headers.setAccept(Collections.singletonList(MediaType.APPLICATION_JSON));
         headers.set("Cookie", cookie);
-        headers.set("User-Agent", mobileVerify ? MOBILE_USER_AGENT : properties.getUserAgent());
+        headers.set("User-Agent", properties.getUserAgent());
         headers.set("Referer", referer);
         headers.set("Origin", "https://webstatic.mihoyo.com");
         headers.set("DS", ds(query, body));
-        headers.set("x-rpc-app_version", mobileVerify ? MOBILE_APP_VERSION : properties.getAppVersion());
+        headers.set("x-rpc-app_version", properties.getAppVersion());
         headers.set("x-rpc-client_type", String.valueOf(properties.getClientType()));
         // 设备 ID 必须稳定：每次请求都换 UUID 会被米游社判定为异常环境（5003）
         headers.set("x-rpc-device_id", deviceId(cookie));
         // 不再上报 device_fp：随机生成的指纹与账号不匹配，反而会触发 5003 风控
         headers.set("x-rpc-channel", "miyousheluodi");
-        if (verifyMode > 0) {
-            if (mobileVerify) {
-                headers.set("X-Requested-With", "com.mihoyo.hyperion");
-            }
-            if (verifyMode <= 2 || verifyMode == 4 || verifyMode == 5) {
-                headers.set("x-rpc-challenge_path", challengePath(game));
-            }
-            if (verifyMode == 1 || verifyMode == 4) {
-                headers.set("x-rpc-challenge_game", "2");
+        if (extra != null) {
+            for (Map.Entry<String, String> entry : extra.entrySet()) {
+                headers.set(entry.getKey(), entry.getValue() == null ? "" : entry.getValue());
             }
         }
         if (challenge != null && !challenge.isEmpty()) {
-            // 服务端历史上使用过拼错的 chellange，两个都带上
+            // 验证通过后所有业务请求都带这一个头，不再带 challenge_path 等上下文头
             headers.set("x-rpc-challenge", challenge);
-            headers.set("x-rpc-chellange", challenge);
-            headers.set("x-rpc-challenge_path", challengePath(game));
         }
 
         HttpEntity<String> entity = new HttpEntity<>(body, headers);
         String response;
+        HttpHeaders responseHeaders;
         try {
             ResponseEntity<String> result = restTemplate.exchange(
                     java.net.URI.create(url), method, entity, String.class);
             response = result.getBody();
+            responseHeaders = result.getHeaders();
         } catch (RestClientResponseException e) {
             // 米游社在 HTTP 4xx/5xx 时也会返回 JSON，尽量解析出 retcode
             String errorBody = e.getResponseBodyAsString();
             JsonNode parsed = tryParse(errorBody);
             if (parsed != null && parsed.has("retcode")) {
+                rememberRisk(parsed, e.getResponseHeaders(), url);
                 return parsed;
             }
             throw new BusinessException(502, "米游社接口请求失败（HTTP " + e.getRawStatusCode() + "）");
@@ -557,7 +597,28 @@ public class MihoyoApiClient {
         if (parsed == null) {
             throw new BusinessException(502, "米游社接口返回了无法解析的内容，请稍后再试");
         }
+        rememberRisk(parsed, responseHeaders, url);
         return parsed;
+    }
+
+    /**
+     * 被风控拒掉时记下请求路径与 x-trace-id：人机验证要用它们声明「为哪个请求解封」。
+     */
+    private void rememberRisk(JsonNode root, HttpHeaders responseHeaders, String url) {
+        int retcode = root.path("retcode").asInt(0);
+        if (retcode != 5003 && retcode != 1034 && retcode != 10035 && retcode != 10041) {
+            return;
+        }
+        String path = java.net.URI.create(url).getPath();
+        if (path == null) {
+            return;
+        }
+        if (path.startsWith("/game_record")) {
+            path = path.substring("/game_record".length());
+        }
+        lastRiskPath = path;
+        String trace = responseHeaders == null ? null : responseHeaders.getFirst("x-trace-id");
+        lastRiskTrace = trace == null ? "" : trace;
     }
 
     /** 签到请求：独立盐值与请求头，与战绩接口不同 */

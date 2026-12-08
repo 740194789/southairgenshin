@@ -162,7 +162,7 @@ public class MihoyoService {
         MihoyoBinding binding = requireBinding(userId, type);
         try {
             Map<String, String> result = apiClient.createVerification(
-                    cipher.decrypt(binding.getCookieCipher()));
+                    cipher.decrypt(binding.getCookieCipher()), type);
             if (result.get("gt") == null || result.get("gt").isEmpty()
                     || result.get("challenge") == null || result.get("challenge").isEmpty()) {
                 // 米游社认为当前环境无需验证：直接让前端重试便笺
@@ -357,7 +357,7 @@ public class MihoyoService {
         }
         try {
             return rememberJson(key, apiClient.achievements(binding.getUid(), binding.getServer(),
-                    cipher.decrypt(binding.getCookieCipher())));
+                    cipher.decrypt(binding.getCookieCipher()), challengeOf(userId, type)));
         } catch (MihoyoApiException e) {
             throw friendly(e);
         }
@@ -379,7 +379,7 @@ public class MihoyoService {
         }
         try {
             return rememberJson(key, apiClient.characterList(binding.getUid(), binding.getServer(),
-                    cipher.decrypt(binding.getCookieCipher())));
+                    cipher.decrypt(binding.getCookieCipher()), challengeOf(userId, type)));
         } catch (MihoyoApiException e) {
             throw friendly(e);
         }
@@ -402,7 +402,7 @@ public class MihoyoService {
         }
         try {
             return rememberJson(key, apiClient.characterDetail(binding.getUid(), binding.getServer(),
-                    cipher.decrypt(binding.getCookieCipher()), avatarId));
+                    cipher.decrypt(binding.getCookieCipher()), avatarId, challengeOf(userId, type)));
         } catch (MihoyoApiException e) {
             throw friendly(e);
         }

@@ -4086,6 +4086,10 @@
             }));
             return root.data;
         }).catch(function () {
+            // 联网失败时退回上一次的缓存图鉴（哪怕已过期），否则成就页会整页报错
+            if (cached && cached.data) {
+                return cached.data;
+            }
             throw new Error('无法读取在线成就图鉴，请检查网络后重试');
         });
     }
@@ -9534,7 +9538,7 @@
             }
 
             // 极验的 validate 只能用一次：一次失败就重新申请，不要拿同一个值再提交
-            post(originChallenge || result.geetest_challenge || '').then(function () {
+            post(result.geetest_challenge || originChallenge || '').then(function () {
                 mihoyoVerifyRetried = false;
                 close();
                 toast('人机验证完成，正在重新读取米游社数据');
@@ -9570,13 +9574,14 @@
                 }
                 box.innerHTML = '';
                 window.initGeetest({
-                    protocol: 'https://',
                     gt: data.gt,
                     challenge: data.challenge,
                     new_captcha: true,
-                    product: 'bind',
-                    api_server: 'api.geetest.com',
-                    width: '100%'
+                    product: 'popup',
+                    offline: false,
+                    https: true,
+                    lang: 'zh-cn',
+                    api_server: 'api.geetest.com'
                 }, function (captcha) {
                     captcha.onReady(function () {
                         captcha.verify();
