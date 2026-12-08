@@ -48,7 +48,6 @@ public class MihoyoApiClient {
     private static final String CHALLENGE_PATH_STARRAIL = "/game_record/app/hkrpg/api/note";
     /** 便笺组件接口：被风控（5003 / 1034）时的免验证兜底，只需要 stoken */
     private static final String WIDGET_PATH = "/game_record/app/genshin/aapi/widget/v2?game_id=2";
-    private static final String WIDGET_SALT = "t0qEgfub6cvueAPgR5m9aQWWVciEer7v";
     /** 验证 / 组件接口使用的移动端版本与 UA，与战绩网页端不同 */
     private static final String MOBILE_APP_VERSION = "2.112.0";
     private static final String MOBILE_USER_AGENT =
@@ -163,47 +162,37 @@ public class MihoyoApiClient {
     /**
      * 提交极验结果，返回后续请求要带的 x-rpc-challenge。
      *
-     * <p>不同账号 / 版本的米游社对挑战上下文要求不一致：先按「声明目标接口 + trace」提交，
-     * 失败（-1 / 10306）再依次退化为「只声明目标接口」「完全不带」，避免每次都要用户重滑。</p>
+     * <p>极验的 validate 只能用一次（重复提交必然被判失效），所以这里只提交一次，
+     * 失败直接抛给前端重新申请验证，不再自行重试。</p>
      */
     public String verifyVerification(String cookie, String challenge, String validate, String seccode) {
         String cleanChallenge = challenge == null ? "" : challenge.trim();
         String cleanValidate = validate == null ? "" : validate.trim();
-        // 极验不同版本返回的 seccode 格式不同：先用组件原样值，再退回约定的 validate|jordan
-        java.util.List<String> seccodes = new ArrayList<>();
-        if (seccode != null && !seccode.trim().isEmpty()) {
-            seccodes.add(seccode.trim());
+        // 极验 v3 的 seccode 约定为 "validate|jordan"，组件没给时按约定补上
+        String code = seccode == null ? "" : seccode.trim();
+        if (code.isEmpty()) {
+            code = cleanValidate + "|jordan";
+        } else if (code.indexOf('|') < 0) {
+            code = code + "|jordan";
         }
-        String jordan = cleanValidate + "|jordan";
-        if (!seccodes.contains(jordan)) {
-            seccodes.add(jordan);
+        ObjectNode body = objectMapper.createObjectNode();
+        body.put("geetest_challenge", cleanChallenge);
+        body.put("geetest_validate", cleanValidate);
+        body.put("geetest_seccode", code);
+        String json;
+        try {
+            json = objectMapper.writeValueAsString(body);
+        } catch (Exception e) {
+            throw new BusinessException(500, "生成验证请求失败");
         }
         String url = properties.getRecordBase() + CARD_API + "/verifyVerification";
-        JsonNode last = null;
-        for (String code : seccodes) {
-            ObjectNode body = objectMapper.createObjectNode();
-            body.put("geetest_challenge", cleanChallenge);
-            body.put("geetest_validate", cleanValidate);
-            body.put("geetest_seccode", code);
-            String json;
-            try {
-                json = objectMapper.writeValueAsString(body);
-            } catch (Exception e) {
-                throw new BusinessException(500, "生成验证请求失败");
-            }
-            for (int mode : new int[]{1, 4}) {
-                last = exchangeWithMode(HttpMethod.POST, url, "", json, cookie,
-                        GameType.GENSHIN, WEB_REFERER, null, mode);
-                int retcode = last.path("retcode").asInt(-1);
-                if (retcode == 0) {
-                    return last.path("data").path("challenge").asText("");
-                }
-                if (retcode != -1 && retcode != 10306) {
-                    throw new MihoyoApiException(retcode, last.path("message").asText(""));
-                }
-            }
+        JsonNode root = exchange(HttpMethod.POST, url, "", json, cookie,
+                GameType.GENSHIN, WEB_REFERER, null, false);
+        int retcode = root.path("retcode").asInt(-1);
+        if (retcode != 0) {
+            throw new MihoyoApiException(retcode, root.path("message").asText(""));
         }
-        throw new MihoyoApiException(last.path("retcode").asInt(-1), last.path("message").asText(""));
+        return root.path("data").path("challenge").asText("");
     }
 
     /**
@@ -647,11 +636,11 @@ public class MihoyoApiClient {
         return t + "," + r + "," + md5(raw);
     }
 
-    /** 组件接口 DS：移动端盐值，签名不需要 body */
+    /** 组件接口 DS：与 Web 端同一盐值，签名不需要 body（用移动端盐值会返回 -10001 invalid request） */
     private String widgetDs(String query) {
         long t = System.currentTimeMillis() / 1000;
         String r = String.valueOf(100001 + RANDOM.nextInt(100000));
-        String raw = "salt=" + WIDGET_SALT
+        String raw = "salt=" + properties.getSalt()
                 + "&t=" + t
                 + "&r=" + r
                 + "&b="

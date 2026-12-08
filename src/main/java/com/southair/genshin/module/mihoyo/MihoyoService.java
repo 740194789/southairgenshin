@@ -674,9 +674,10 @@ public class MihoyoService {
         }
         if (needsVerification(code)) {
             return new BusinessException(code, "米游社要求人机验证（错误码 " + code
-                    + "）：请点设置页「人机验证」完成滑动验证，完成后会自动重试。"
-                    + "若验证后仍报同样错误，请到米游社 App「我的 → 设置 → 隐私设置」开启游戏数据 / 实时便笺共享，"
-                    + "并确认 Cookie 含 ltuid_v2 与 ltoken_v2（可重新扫码登录获取）");
+                    + "）：请在设置页点「扫码登录」重新登录一次（扫码登录会同时写入 stoken，"
+                    + "之后便笺走免验证通道，不再需要滑动验证）；"
+                    + "也可以先点「人机验证」完成滑动验证。"
+                    + "若仍失败，请到米游社 App「我的 → 设置 → 隐私设置」开启游戏数据共享");
         }
         if (code == 10102) {
             return new BusinessException("这个账号今天已经签到过了");

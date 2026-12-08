@@ -9533,13 +9533,8 @@
                 });
             }
 
-            post(result.geetest_challenge || '').catch(function (err) {
-                // 极验回调里的 challenge 与申请时不一致时，用申请值再提交一次
-                if (originChallenge && originChallenge !== result.geetest_challenge) {
-                    return post(originChallenge);
-                }
-                throw err;
-            }).then(function () {
+            // 极验的 validate 只能用一次：一次失败就重新申请，不要拿同一个值再提交
+            post(originChallenge || result.geetest_challenge || '').then(function () {
                 mihoyoVerifyRetried = false;
                 close();
                 toast('人机验证完成，正在重新读取米游社数据');

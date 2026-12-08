@@ -126,7 +126,7 @@ public class MihoyoQrLoginService {
         if (ltoken == null || cookieToken == null) {
             return result("Confirmed", null, "换取 Cookie 失败，请稍后重试或改用手动粘贴");
         }
-        return result("Confirmed", buildCookie(aid, mid, ltoken, cookieToken), null);
+        return result("Confirmed", buildCookie(aid, mid, ltoken, cookieToken, stoken), null);
     }
 
     /* ---------------- 内部实现 ---------------- */
@@ -143,9 +143,16 @@ public class MihoyoQrLoginService {
         return result;
     }
 
-    /** 同时写入 v1 / v2 键名，兼容只认其中一套的各个接口 */
-    private String buildCookie(String aid, String mid, String ltoken, String cookieToken) {
-        return "ltoken=" + ltoken
+    /**
+     * 同时写入 v1 / v2 键名，兼容只认其中一套的各个接口。
+     *
+     * <p>stoken / stuid 也要保留：战绩接口被风控（5003）时走的便笺组件接口只认这三个键，
+     * 缺了它们就只能靠人机验证，而验证很容易失效。</p>
+     */
+    private String buildCookie(String aid, String mid, String ltoken, String cookieToken, String stoken) {
+        return "stoken=" + stoken
+                + ";stuid=" + aid
+                + ";ltoken=" + ltoken
                 + ";ltuid=" + aid
                 + ";account_id=" + aid
                 + ";cookie_token=" + cookieToken
