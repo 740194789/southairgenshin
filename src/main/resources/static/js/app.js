@@ -3007,28 +3007,27 @@
             var name = (state.user && (state.user.nickname || state.user.username)) || '旅行者';
             cache.stats = data;
 
+            var active = cache.statsTab || 'character';
+            var known = STATS_TABS.some(function (tab) {
+                return tab.key === active;
+            });
+            if (!known) {
+                active = 'character';
+            }
+            cache.statsTab = active;
+
             el.innerHTML =
                 '<div class="page-head">'
-                + '<div><p class="eyebrow">Statistics</p><h2>角色面板</h2>'
+                + '<div><p class="eyebrow">Statistics</p><h2>统计</h2>'
                 + '<p class="sub">' + esc(name) + ' · 合计可抽 <strong>' + fmt(resource.totalPulls || 0)
                 + '</strong> 抽 · 总资产 ' + fmt(resource.totalPrimogems || 0) + ' ' + esc(g.currency)
                 + ' · 资源明细见「资源」页</p></div>'
-                + '<div class="head-actions">'
-                + '<button class="btn btn-outline btn-sm" id="stats-ach-jump" type="button">成就</button>'
                 + '</div>'
-                + '</div>'
-                + '<div id="stats-character" class="stats-character">'
-                + '<div class="loading">加载角色面板…</div></div>'
-                + '<div id="stats-achievement" class="stats-achievement"></div>';
+                + statsTabsHtml(active)
+                + '<div id="stats-tab-body"></div>';
 
-            loadCharacterPanel();
-            loadStatsAchievements();
-            var achJump = $('#stats-ach-jump');
-            if (achJump) {
-                achJump.addEventListener('click', function () {
-                    switchView('achievements');
-                });
-            }
+            bindStatsTabs();
+            renderStatsTab(active);
         }).catch(function (err) {
             if (state.token) {
                 el.innerHTML = errorHtml(err);
@@ -3036,64 +3035,60 @@
         });
     }
 
-    /* 统计页里的成就概览：让“成就”在统计页也能一眼看到 */
-    function loadStatsAchievements() {
-        var box = $('#stats-achievement');
-        if (!box) {
+    /* ---------------- 统计页：角色面板 / 成就 ---------------- */
+
+    var STATS_TABS = [
+        { key: 'character', label: '角色面板' },
+        { key: 'achievements', label: '成就' }
+    ];
+
+    function statsTabsHtml(active) {
+        return '<div class="stats-tabs" id="stats-tabs" role="tablist">'
+            + STATS_TABS.map(function (tab) {
+                var on = tab.key === active;
+                return '<button class="stats-tab' + (on ? ' active' : '') + '" type="button"'
+                    + ' role="tab" data-stats-tab="' + tab.key + '"'
+                    + ' aria-selected="' + (on ? 'true' : 'false') + '">' + tab.label + '</button>';
+            }).join('') + '</div>';
+    }
+
+    function bindStatsTabs() {
+        var bar = $('#stats-tabs');
+        if (!bar) {
             return;
         }
-        if (state.game !== 'genshin') {
-            box.innerHTML = '';
-            return;
-        }
-        box.innerHTML = '<div class="loading">加载成就概览…</div>';
-        achState.manual = loadAchievementManual();
-        Promise.all([
-            loadAchievementCatalog(),
-            state.profileUid
-                ? api('/api/mihoyo/achievements').catch(function () {
-                    return null;
-                })
-                : Promise.resolve(null)
-        ]).then(function (results) {
-            if (!$('#stats-achievement')) {
+        bar.addEventListener('click', function (event) {
+            var btn = event.target.closest ? event.target.closest('[data-stats-tab]') : null;
+            if (!btn) {
                 return;
             }
-            applyAchievementCatalog(results[0]);
-            achState.status = extractAchievementStatus(results[1]);
-            achState.synced = !!results[1];
-            renderStatsAchievements(box);
-        }).catch(function () {
-            box.innerHTML = '';
+            var key = btn.getAttribute('data-stats-tab');
+            if (key === cache.statsTab) {
+                return;
+            }
+            cache.statsTab = key;
+            Array.prototype.forEach.call(bar.querySelectorAll('[data-stats-tab]'), function (item) {
+                var on = item.getAttribute('data-stats-tab') === key;
+                item.classList.toggle('active', on);
+                item.setAttribute('aria-selected', on ? 'true' : 'false');
+            });
+            renderStatsTab(key);
         });
     }
 
-    function renderStatsAchievements(box) {
-        var all = achState.all;
-        var done = all.filter(function (item) {
-            return achievementDone(item.id);
-        }).length;
-        var percent = all.length ? Math.round(done * 100 / all.length) : 0;
-        var primos = all.reduce(function (sum, item) {
-            return sum + achievementPrimos(item);
-        }, 0);
-        box.innerHTML = '<div class="section-head"><h3>成就概览</h3>'
-            + '<span>共 ' + fmt(all.length) + ' 项 · 完成度 ' + percent + '%</span>'
-            + '<button class="btn btn-text btn-sm" type="button" id="stats-ach-open">打开成就页</button></div>'
-            + '<div class="stat-grid">'
-            + statCard('全部成就', fmt(all.length), '原神成就图鉴')
-            + statCard('已完成', fmt(done), '完成度 ' + percent + '%', 'gold')
-            + statCard('未完成', fmt(all.length - done), '')
-            + statCard('成就原石', fmt(primos), '按图鉴奖励统计')
-            + '</div>'
-            + (achState.synced ? '' : '<p class="ach-banner">未同步：到「成就」页点「同步成就」后显示真实完成度，'
-                + '未同步时按本机手动标记统计。</p>');
-        var open = $('#stats-ach-open', box);
-        if (open) {
-            open.addEventListener('click', function () {
-                switchView('achievements');
-            });
+    function renderStatsTab(key) {
+        var body = $('#stats-tab-body');
+        if (!body) {
+            return;
         }
+        if (key === 'achievements') {
+            body.innerHTML = '<div id="stats-ach-body"></div>';
+            loadAchievements($('#stats-ach-body'), true);
+            return;
+        }
+        body.innerHTML = '<div id="stats-character" class="stats-character">'
+            + '<div class="loading">加载角色面板…</div></div>';
+        loadCharacterPanel();
     }
 
     /* ---------------- 角色面板 / 已装备圣遗物 ---------------- */
@@ -4103,8 +4098,8 @@
         keyword: ''
     };
 
-    function loadAchievements() {
-        var el = $('#view-achievements');
+    function loadAchievements(target, compact) {
+        var el = target || $('#view-achievements');
         if (!el) {
             return;
         }
@@ -4128,7 +4123,7 @@
             achState.status = extractAchievementStatus(results[1]);
             achState.synced = !!results[1];
             bindAchievements(el);
-            renderAchievements(el);
+            renderAchievements(el, compact);
         }).catch(function (err) {
             el.innerHTML = errorHtml(err);
         });
@@ -4309,7 +4304,7 @@
             }
             if (target.closest && target.closest('#ach-refresh')) {
                 localStorage.removeItem(ACH_CATALOG_KEY);
-                loadAchievements();
+                loadAchievements(el, el.id === 'stats-ach-body');
                 return;
             }
             if (target.closest && target.closest('#ach-add-uid')) {
@@ -4426,7 +4421,9 @@
         }
     }
 
-    function renderAchievements(el) {
+    function renderAchievements(el, compact) {
+        // 统计页内的分组容器用紧凑标题，独立成就页用完整页头
+        compact = compact || el.id === 'stats-ach-body';
         var all = achState.all;
         var done = all.filter(function (item) {
             return achievementDone(item.id);
@@ -4440,18 +4437,28 @@
         var percent = all.length ? Math.round(done * 100 / all.length) : 0;
         var filtered = filteredAchievements();
 
-        var html = '<div class="page-head">'
-            + '<div><p class="eyebrow">Achievements</p><h2>成就管理</h2>'
-            + '<p class="sub">共 ' + all.length + ' 项 · 已完成 ' + done
-            + ' 项 · 完成度 ' + percent + '%</p></div>'
-            + '<div class="head-actions">'
-            + '<span class="head-badge">已完成 <strong>' + done + '</strong></span>'
-            + (state.profileUid
-                ? '<button class="btn btn-primary btn-sm" id="ach-sync" type="button">同步成就</button>'
-                : '<button class="btn btn-primary btn-sm" id="ach-add-uid" type="button">添加 UID 档案</button>')
-            + '<button class="btn btn-text btn-sm" id="ach-refresh" type="button">刷新图鉴</button>'
-            + '<button class="btn btn-text btn-sm" id="ach-back" type="button">返回统计</button>'
-            + '</div></div>';
+        var actions = (state.profileUid
+            ? '<button class="btn btn-primary btn-sm" id="ach-sync" type="button">同步成就</button>'
+            : '<button class="btn btn-primary btn-sm" id="ach-add-uid" type="button">添加 UID 档案</button>')
+            + '<button class="btn btn-text btn-sm" id="ach-refresh" type="button">刷新图鉴</button>';
+
+        var html;
+        if (compact) {
+            // 统计页里的分组：不再套一层 page-head，只留一行标题与操作
+            html = '<div class="section-head"><h3>成就</h3>'
+                + '<span>共 ' + fmt(all.length) + ' 项 · 完成度 ' + percent + '%</span>'
+                + '<div class="head-actions">' + actions + '</div></div>';
+        } else {
+            html = '<div class="page-head">'
+                + '<div><p class="eyebrow">Achievements</p><h2>成就管理</h2>'
+                + '<p class="sub">共 ' + all.length + ' 项 · 已完成 ' + done
+                + ' 项 · 完成度 ' + percent + '%</p></div>'
+                + '<div class="head-actions">'
+                + '<span class="head-badge">已完成 <strong>' + done + '</strong></span>'
+                + actions
+                + '<button class="btn btn-text btn-sm" id="ach-back" type="button">返回统计</button>'
+                + '</div></div>';
+        }
 
         html += '<div class="stat-grid">'
             + statCard('全部成就', fmt(all.length), '原神成就图鉴')
