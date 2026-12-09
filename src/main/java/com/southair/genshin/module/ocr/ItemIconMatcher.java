@@ -57,6 +57,12 @@ public class ItemIconMatcher {
     private static final double ROI_RIGHT = 0.70;
     private static final double ROI_TOP = 0.10;
     private static final double ROI_BOTTOM = 0.86;
+    /**
+     * 兜底区域：不同分辨率下右侧详情面板宽度占比会变，最后一列 / 最后一行可能落在默认区域外，
+     * 这时再放宽范围补找一次（详情面板里的大图标缩放后是平坦色块，距离很高，不会误命中）。
+     */
+    private static final double FALLBACK_RIGHT = 0.84;
+    private static final double FALLBACK_BOTTOM = 0.94;
 
     private final Map<String, double[]> templateDescriptors = new LinkedHashMap<>();
 
@@ -96,6 +102,25 @@ public class ItemIconMatcher {
      * @return 命中的物品（未命中不会出现在结果里）
      */
     public Map<String, Match> locate(BufferedImage screenshot, Collection<String> keys) {
+        Map<String, Match> result = locateIn(screenshot, keys,
+                ROI_LEFT, ROI_RIGHT, ROI_TOP, ROI_BOTTOM);
+        // 默认区域内没找全时，放宽到更靠右 / 更靠下的范围再补一轮
+        Set<String> missing = new LinkedHashSet<>();
+        for (String key : keys) {
+            if (!result.containsKey(key)) {
+                missing.add(key);
+            }
+        }
+        if (!missing.isEmpty()) {
+            result.putAll(locateIn(screenshot, missing,
+                    ROI_LEFT, FALLBACK_RIGHT, ROI_TOP, FALLBACK_BOTTOM));
+        }
+        return result;
+    }
+
+    private Map<String, Match> locateIn(BufferedImage screenshot, Collection<String> keys,
+                                        double roiLeft, double roiRight,
+                                        double roiTop, double roiBottom) {
         if (screenshot == null) {
             return Collections.emptyMap();
         }
@@ -123,10 +148,10 @@ public class ItemIconMatcher {
         BufferedImage scaled = resize(screenshot, width, height);
         long[][] sums = integralImages(scaled);
 
-        int x0 = (int) Math.round(width * ROI_LEFT);
-        int x1 = (int) Math.round(width * ROI_RIGHT);
-        int y0 = (int) Math.round(height * ROI_TOP);
-        int y1 = (int) Math.round(height * ROI_BOTTOM);
+        int x0 = (int) Math.round(width * roiLeft);
+        int x1 = (int) Math.round(width * roiRight);
+        int y0 = (int) Math.round(height * roiTop);
+        int y1 = (int) Math.round(height * roiBottom);
         int stride = Math.max(2, MATCH_ICON / 14);
 
         Map<String, Match> best = new LinkedHashMap<>();
