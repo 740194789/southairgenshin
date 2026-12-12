@@ -357,7 +357,9 @@ public class MihoyoApiClient {
         } catch (Exception e) {
             throw new BusinessException(500, "生成签到请求失败");
         }
-        String url = properties.getSignBase() + "/event/luna/sign";
+        // 星穹铁道签到走独立路径 /event/luna/hkrpg/sign（原神是 /event/luna/sign）
+        String url = properties.getSignBase()
+                + (GameType.isStarRail(game) ? "/event/luna/hkrpg/sign" : "/event/luna/sign");
         JsonNode root = exchangeSign(url, body, cookie, game);
         int retcode = root.path("retcode").asInt(-1);
         String message = root.path("message").asText("");
