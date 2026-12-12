@@ -1936,6 +1936,9 @@
                 + esc(fmt(resource.primogemsPerPull)) + ' ' + esc(g.currency) + '</span></div>'
                 + '</div>'
 
+                + resourceTabsHtml(cache.resourceTab)
+
+                + '<div data-resource-pane="overview">'
                 + '<section class="note-panel" id="daily-note">'
                 + '<div class="loading">加载实时便笺…</div>'
                 + '</section>'
@@ -1984,17 +1987,6 @@
                 + resourceTile('crystal', g.genesisCrystal, resource.genesisCrystals || 0, '可兑换 ' + g.currency)
                 + '</div>'
 
-                + (state.game === 'genshin'
-                    ? sectionHeadHtml('养成规划', '经验素材与养成经验换算')
-                        + '<div class="resource-tools">'
-                        + '<button class="btn btn-text" id="resource-stock" type="button" aria-expanded="false">经验素材</button>'
-                        + '<button class="btn btn-text" id="resource-exp" type="button" aria-expanded="false">养成经验</button>'
-                        + '</div>'
-                    : '')
-
-                + resourceStockHtml(resource)
-                + resourceExpHtml(resource)
-
                 + '<section class="ledger" id="resource-ledger">'
                 + '<div class="ledger-head"><h3>抽数换算</h3>'
                 + '<span>常驻抽数不计入折算与合计</span></div>'
@@ -2010,15 +2002,35 @@
                 + ' ' + esc(g.currency) + '；每日 ' + esc(fmt(daily)) + ' ' + esc(g.currency)
                 + ' 按自然日自动累加</p>'
                 + '</section>'
+                + '</div>'
+
+                + '<div data-resource-pane="growth" hidden>'
+                + (state.game === 'genshin'
+                    ? sectionHeadHtml('养成规划', '经验素材与养成经验换算')
+                        + '<div class="resource-tools">'
+                        + '<button class="btn btn-text" id="resource-stock" type="button" aria-expanded="false">经验素材</button>'
+                        + '<button class="btn btn-text" id="resource-exp" type="button" aria-expanded="false">养成经验</button>'
+                        + '</div>'
+                    : '')
+
+                + resourceStockHtml(resource)
+                + resourceExpHtml(resource)
 
                 + (state.game === 'genshin'
                     ? sectionHeadHtml('材料与树脂', '角色 / 天赋 / 武器所需材料与树脂估算')
                         + calcPanelHtml()
-                        + sectionHeadHtml('背包库存', '导入背包扫描结果，按分类筛选查看')
-                        + bagInventoryHtml()
                     : sectionHeadHtml('材料与树脂', '星铁材料计算暂未接入')
                         + '<section class="panel"><p class="panel-desc" style="margin:0">'
-                        + '当前版本的材料与树脂计算仅支持原神。</p></section>');
+                        + '当前版本的材料与树脂计算仅支持原神。</p></section>')
+                + '</div>'
+
+                + '<div data-resource-pane="bag" hidden>'
+                + (state.game === 'genshin'
+                    ? sectionHeadHtml('背包库存', '导入背包扫描结果，按分类筛选查看')
+                        + bagInventoryHtml()
+                    : '<section class="panel"><p class="panel-desc" style="margin:0">'
+                        + '背包扫描导入目前仅支持原神。</p></section>')
+                + '</div>';
 
             var enterBtn = $('#resource-enter');
             if (enterBtn) {
@@ -2073,6 +2085,7 @@
             loadDailyNote();
             bindCalculator(resource);
             bindBagInventory();
+            bindResourceTabs();
         }).catch(function (err) {
             if (state.token) {
                 el.innerHTML = errorHtml(err);
@@ -2198,10 +2211,61 @@
     var CALC_WEAPON_CACHE = 'sg_calc_weapons';
     var calcState = { avatars: null, weapons: null, avatarId: null, avatarName: '', weaponId: null, weaponName: '' };
 
+    /* ---------------- 资源页三个分组：资源 / 养成规划 / 背包库存 ---------------- */
+
+    var RESOURCE_TABS = [
+        { key: 'overview', label: '资源' },
+        { key: 'growth', label: '养成规划' },
+        { key: 'bag', label: '背包库存' }
+    ];
+
+    function resourceTabsHtml(active) {
+        var key = active || 'overview';
+        return '<div class="stats-tabs" id="resource-tabs" role="tablist">'
+            + RESOURCE_TABS.map(function (tab) {
+                var on = tab.key === key;
+                return '<button class="stats-tab' + (on ? ' active' : '') + '" type="button"'
+                    + ' role="tab" data-resource-tab="' + tab.key + '"'
+                    + ' aria-selected="' + (on ? 'true' : 'false') + '">' + tab.label + '</button>';
+            }).join('') + '</div>';
+    }
+
+    function applyResourceTab(key) {
+        cache.resourceTab = key;
+        document.querySelectorAll('[data-resource-pane]').forEach(function (pane) {
+            pane.hidden = pane.getAttribute('data-resource-pane') !== key;
+        });
+        var bar = $('#resource-tabs');
+        if (bar) {
+            Array.prototype.forEach.call(bar.querySelectorAll('[data-resource-tab]'), function (btn) {
+                var on = btn.getAttribute('data-resource-tab') === key;
+                btn.classList.toggle('active', on);
+                btn.setAttribute('aria-selected', on ? 'true' : 'false');
+            });
+        }
+    }
+
+    function bindResourceTabs() {
+        var bar = $('#resource-tabs');
+        if (!bar) {
+            return;
+        }
+        bar.addEventListener('click', function (event) {
+            var btn = event.target.closest ? event.target.closest('[data-resource-tab]') : null;
+            if (!btn) {
+                return;
+            }
+            applyResourceTab(btn.getAttribute('data-resource-tab'));
+        });
+        applyResourceTab(cache.resourceTab || 'overview');
+    }
+
     /* ---------------- 背包扫描结果：导入、分类筛选、搜索 ---------------- */
 
     var BAG_RENDER_LIMIT = 400;
     var bagState = { category: '', keyword: '' };
+    /** 这两类是货币 / 狗粮，导入后直接并入「资源」分组，不在背包列表里重复展示 */
+    var BAG_MERGED_CATEGORIES = ['抽卡资源&摩拉', '狗粮经验'];
 
     function bagStorageKey() {
         return 'sg_bag_scan_' + storageUser() + '_' + profileGame();
@@ -2269,13 +2333,12 @@
         var data = loadBagScan();
         var disabled = data ? '' : ' disabled';
         return '<section class="panel bag-panel" id="bag-panel">'
-            + '<p class="panel-desc">导入背包扫描脚本生成的 txt：解析后按分类查看、搜索，'
-            + '并可一键把原石/摩拉/缘写入资源页、把材料数量填入上面的材料计算。</p>'
+            + '<p class="panel-desc">把背包扫描脚本生成的 txt <strong>直接拖到这里</strong>，或点「导入扫描结果」/「粘贴导入」。'
+            + '解析后按分类查看、搜索；抽卡资源与摩拉、狗粮经验会自动并入「资源」分组。</p>'
             + '<div class="panel-actions">'
             + '<label class="btn btn-primary btn-sm" for="bag-file">导入扫描结果</label>'
             + '<input id="bag-file" type="file" accept=".txt,text/plain" hidden/>'
             + '<button class="btn btn-text btn-sm" id="bag-paste-toggle" type="button">粘贴导入</button>'
-            + '<button class="btn btn-outline btn-sm" id="bag-to-resource" type="button"' + disabled + '>写入资源页</button>'
             + '<button class="btn btn-outline btn-sm" id="bag-to-calc" type="button"' + disabled + '>填入材料计算</button>'
             + '<button class="btn btn-text btn-sm" id="bag-clear" type="button"' + disabled + '>清空</button>'
             + '</div>'
@@ -2293,7 +2356,9 @@
         if (!data) {
             return '<p class="empty">还没有导入背包扫描结果。</p>';
         }
-        var categories = data.categories || [];
+        var categories = (data.categories || []).filter(function (category) {
+            return BAG_MERGED_CATEGORIES.indexOf(category.name) < 0;
+        });
         var total = 0;
         categories.forEach(function (category) {
             total += category.items.length;
@@ -2330,6 +2395,9 @@
         var keyword = (bagState.keyword || '').trim().toLowerCase();
         var out = [];
         (data.categories || []).forEach(function (category) {
+            if (BAG_MERGED_CATEGORIES.indexOf(category.name) >= 0) {
+                return;
+            }
             if (bagState.category && category.name !== bagState.category) {
                 return;
             }
@@ -2446,12 +2514,30 @@
             });
         }
 
-        var toResource = $('#bag-to-resource');
-        if (toResource) {
-            toResource.addEventListener('click', function () {
-                applyBagToResource();
-            });
-        }
+        // 拖入 txt 直接导入
+        panel.addEventListener('dragover', function (event) {
+            event.preventDefault();
+            panel.classList.add('dragging');
+        });
+        panel.addEventListener('dragleave', function (event) {
+            if (event.target === panel) {
+                panel.classList.remove('dragging');
+            }
+        });
+        panel.addEventListener('drop', function (event) {
+            event.preventDefault();
+            panel.classList.remove('dragging');
+            var dropped = event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files[0];
+            if (!dropped) {
+                return;
+            }
+            var reader = new FileReader();
+            reader.onload = function () {
+                importBagText(String(reader.result || ''), dropped.name);
+            };
+            reader.readAsText(dropped, 'utf-8');
+        });
+
         var toCalc = $('#bag-to-calc');
         if (toCalc) {
             toCalc.addEventListener('click', function () {
@@ -2485,17 +2571,19 @@
         bagState.category = '';
         bagState.keyword = '';
         rerenderBagBody();
-        ['bag-to-resource', 'bag-to-calc', 'bag-clear'].forEach(function (id) {
+        ['bag-to-calc', 'bag-clear'].forEach(function (id) {
             var btn = $('#' + id);
             if (btn) {
                 btn.disabled = false;
             }
         });
         toast('已导入 ' + parsed.categories.length + ' 个分类、' + fmt(total) + ' 种物品');
+        // 抽卡资源&摩拉、狗粮经验直接并入「资源」分组
+        applyBagToResource(true);
     }
 
-    /** 把「抽卡资源&摩拉」里的货币写回资源页 */
-    function applyBagToResource() {
+    /** 把「抽卡资源&摩拉」「狗粮经验」里的数值写回资源页 */
+    function applyBagToResource(silent) {
         var data = loadBagScan();
         if (!data) {
             return;
@@ -2505,7 +2593,9 @@
             '摩拉': 'mora',
             '纠缠之缘': 'intertwinedFates',
             '相遇之缘': 'acquaintedFates',
-            '创世结晶': 'genesisCrystals'
+            '创世结晶': 'genesisCrystals',
+            '祝圣油膏': 'sanctifyingUnction',
+            '祝圣精华': 'sanctifyingEssence'
         };
         var body = {};
         var hits = [];
@@ -2519,7 +2609,9 @@
             });
         });
         if (!hits.length) {
-            toast('没有在扫描结果里找到原石 / 摩拉 / 缘等货币', 'error');
+            if (!silent) {
+                toast('没有在扫描结果里找到原石 / 摩拉 / 缘等货币', 'error');
+            }
             return;
         }
         api('/api/resources', { method: 'PUT', body: body }).then(function () {
@@ -4658,22 +4750,35 @@
         if (!data) {
             return map;
         }
-        var list = data.achievement_list || data.list || data.achievements || data.items || data;
-        if (Array.isArray(list)) {
-            list.forEach(readStatusItem);
-        } else if (list && typeof list === 'object') {
-            Object.keys(list).forEach(function (key) {
-                var value = list[key];
+        // 星铁 / 原神返回层级不一致（逐条、按系列嵌套、或 {id: 状态}），统一递归找带 id 的条目
+        walk(data, 0);
+        return map;
+
+        function walk(node, depth) {
+            if (!node || depth > 4) {
+                return;
+            }
+            if (Array.isArray(node)) {
+                node.forEach(function (item) {
+                    walk(item, depth + 1);
+                });
+                return;
+            }
+            if (typeof node !== 'object') {
+                return;
+            }
+            readStatusItem(node);
+            Object.keys(node).forEach(function (key) {
+                var value = node[key];
                 if (value && typeof value === 'object') {
-                    readStatusItem(value);
-                } else if (typeof value === 'boolean') {
+                    walk(value, depth + 1);
+                } else if (/^\d+$/.test(key) && typeof value === 'boolean') {
                     map[key] = value;
-                } else if (typeof value === 'number') {
+                } else if (/^\d+$/.test(key) && typeof value === 'number') {
                     map[key] = value === 1 || value === 2;
                 }
             });
         }
-        return map;
 
         function readStatusItem(item) {
             if (!item || typeof item !== 'object') {
@@ -4691,13 +4796,16 @@
                 || item.is_finished === true
                 || item.done === true
                 || item.achieved === true
+                || item.is_finish === true
                 || (isFinite(percentage) && percentage >= 100)
                 || (isFinite(finishNum) && finishNum > 0 && !isFinite(percentage))
                 || status === true
                 || status === 2
                 || status === 'FINISHED'
                 || status === 'finished'
-                || status === 'SUCCESS';
+                || status === 'Finish'
+                || status === 'SUCCESS'
+                || status === 'Achieved';
             map[String(id)] = done;
         }
     }
