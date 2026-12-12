@@ -2014,6 +2014,8 @@
                 + (state.game === 'genshin'
                     ? sectionHeadHtml('材料与树脂', '角色 / 天赋 / 武器所需材料与树脂估算')
                         + calcPanelHtml()
+                        + sectionHeadHtml('背包库存', '导入背包扫描结果，按分类筛选查看')
+                        + bagInventoryHtml()
                     : sectionHeadHtml('材料与树脂', '星铁材料计算暂未接入')
                         + '<section class="panel"><p class="panel-desc" style="margin:0">'
                         + '当前版本的材料与树脂计算仅支持原神。</p></section>');
@@ -2070,6 +2072,7 @@
             bindResourceExp(resource);
             loadDailyNote();
             bindCalculator(resource);
+            bindBagInventory();
         }).catch(function (err) {
             if (state.token) {
                 el.innerHTML = errorHtml(err);
@@ -2194,6 +2197,375 @@
     var CALC_AVATAR_CACHE = 'sg_calc_avatars';
     var CALC_WEAPON_CACHE = 'sg_calc_weapons';
     var calcState = { avatars: null, weapons: null, avatarId: null, avatarName: '', weaponId: null, weaponName: '' };
+
+    /* ---------------- 背包扫描结果：导入、分类筛选、搜索 ---------------- */
+
+    var BAG_RENDER_LIMIT = 400;
+    var bagState = { category: '', keyword: '' };
+
+    function bagStorageKey() {
+        return 'sg_bag_scan_' + storageUser() + '_' + profileGame();
+    }
+
+    function loadBagScan() {
+        return safeParse(localStorage.getItem(bagStorageKey()));
+    }
+
+    function saveBagScan(data) {
+        localStorage.setItem(bagStorageKey(), JSON.stringify(data));
+    }
+
+    /**
+     * 解析「背包扫描结果」文本：
+     *   【分类】已识别/总数 种
+     *     物品名 ×数量        （×? 表示数量未识别）
+     * 其余说明、统计、未识别明细一律忽略。
+     */
+    function parseBagScan(text, sourceName) {
+        var lines = String(text || '').split(/\r?\n/);
+        var data = { at: '', source: sourceName || '', categories: [] };
+        var current = null;
+        lines.forEach(function (raw) {
+            var line = raw.replace(/\s+$/, '');
+            if (!line.trim()) {
+                return;
+            }
+            var timeMatch = /^时间：\s*(.+?)(?:\s+耗时|$)/.exec(line);
+            if (timeMatch) {
+                data.at = timeMatch[1].trim();
+                return;
+            }
+            var head = /^【([^】]+)】\s*(\d+)\s*\/\s*(\d+)\s*种/.exec(line);
+            if (head) {
+                current = {
+                    name: head[1].trim(),
+                    found: Number(head[2]),
+                    total: Number(head[3]),
+                    items: []
+                };
+                data.categories.push(current);
+                return;
+            }
+            if (!current) {
+                return;
+            }
+            // 物品行固定「两个空格 + 名称 + 空格 + ×数量」，更深缩进的是未识别明细
+            if (!/^\s{2}\S/.test(line) || /^\s{4,}/.test(line)) {
+                return;
+            }
+            var item = /^\s{2}(.+?)\s*×\s*(\d+|\?)\s*$/.exec(line);
+            if (!item) {
+                return;
+            }
+            current.items.push({
+                name: item[1].trim(),
+                count: item[2] === '?' ? null : Number(item[2])
+            });
+        });
+        return data;
+    }
+
+    function bagInventoryHtml() {
+        var data = loadBagScan();
+        var disabled = data ? '' : ' disabled';
+        return '<section class="panel bag-panel" id="bag-panel">'
+            + '<p class="panel-desc">导入背包扫描脚本生成的 txt：解析后按分类查看、搜索，'
+            + '并可一键把原石/摩拉/缘写入资源页、把材料数量填入上面的材料计算。</p>'
+            + '<div class="panel-actions">'
+            + '<label class="btn btn-primary btn-sm" for="bag-file">导入扫描结果</label>'
+            + '<input id="bag-file" type="file" accept=".txt,text/plain" hidden/>'
+            + '<button class="btn btn-text btn-sm" id="bag-paste-toggle" type="button">粘贴导入</button>'
+            + '<button class="btn btn-outline btn-sm" id="bag-to-resource" type="button"' + disabled + '>写入资源页</button>'
+            + '<button class="btn btn-outline btn-sm" id="bag-to-calc" type="button"' + disabled + '>填入材料计算</button>'
+            + '<button class="btn btn-text btn-sm" id="bag-clear" type="button"' + disabled + '>清空</button>'
+            + '</div>'
+            + '<div id="bag-paste-box" hidden>'
+            + '<textarea id="bag-paste" class="input" rows="6" '
+            + 'placeholder="把「背包扫描结果」整段文字粘贴到这里"></textarea>'
+            + '<div class="panel-actions"><button class="btn btn-primary btn-sm" id="bag-parse-paste" '
+            + 'type="button">解析粘贴内容</button></div></div>'
+            + '<div id="bag-body">' + bagBodyHtml() + '</div>'
+            + '</section>';
+    }
+
+    function bagBodyHtml() {
+        var data = loadBagScan();
+        if (!data) {
+            return '<p class="empty">还没有导入背包扫描结果。</p>';
+        }
+        var categories = data.categories || [];
+        var total = 0;
+        categories.forEach(function (category) {
+            total += category.items.length;
+        });
+        var html = '<div class="bag-meta">导入时间 ' + esc(data.at || '未记录')
+            + ' · ' + categories.length + ' 个分类 · ' + fmt(total) + ' 种物品'
+            + (data.source ? ' · ' + esc(data.source) : '') + '</div>';
+        html += '<div class="bag-filters">'
+            + bagFilterButton('', '全部', total)
+            + categories.map(function (category) {
+                return bagFilterButton(category.name, category.name, category.items.length);
+            }).join('')
+            + '</div>';
+        html += '<div class="toolbar"><div class="toolbar-filters">'
+            + '<input id="bag-search" class="input" type="search" placeholder="搜索物品名称" value="'
+            + esc(bagState.keyword) + '"/></div>'
+            + '<div class="toolbar-actions"><span class="ach-count" id="bag-count"></span></div></div>'
+            + '<div class="bag-list" id="bag-list"></div>';
+        return html;
+    }
+
+    function bagFilterButton(value, label, count) {
+        var active = (bagState.category || '') === value;
+        return '<button class="bag-filter' + (active ? ' active' : '') + '" type="button"'
+            + ' data-bag-cat="' + esc(value) + '">' + esc(label)
+            + '<em>' + fmt(count) + '</em></button>';
+    }
+
+    function bagVisibleItems() {
+        var data = loadBagScan();
+        if (!data) {
+            return [];
+        }
+        var keyword = (bagState.keyword || '').trim().toLowerCase();
+        var out = [];
+        (data.categories || []).forEach(function (category) {
+            if (bagState.category && category.name !== bagState.category) {
+                return;
+            }
+            category.items.forEach(function (item) {
+                if (keyword && item.name.toLowerCase().indexOf(keyword) < 0) {
+                    return;
+                }
+                out.push({ name: item.name, count: item.count, category: category.name });
+            });
+        });
+        return out;
+    }
+
+    function renderBagList() {
+        var list = $('#bag-list');
+        if (!list) {
+            return;
+        }
+        var items = bagVisibleItems();
+        var shown = items.slice(0, BAG_RENDER_LIMIT);
+        list.innerHTML = shown.length
+            ? shown.map(function (item) {
+                return '<div class="bag-row">'
+                    + '<span class="bag-name">' + esc(item.name) + '</span>'
+                    + '<span class="bag-cat">' + esc(item.category) + '</span>'
+                    + '<em class="bag-num' + (item.count == null ? ' unknown' : '') + '">×'
+                    + (item.count == null ? '?' : fmt(item.count)) + '</em>'
+                    + '</div>';
+            }).join('')
+                + (items.length > shown.length
+                    ? '<p class="ach-limit">仅显示前 ' + BAG_RENDER_LIMIT + ' 项，请用分类或搜索缩小范围。</p>'
+                    : '')
+            : '<p class="empty">没有符合条件的物品</p>';
+        var count = $('#bag-count');
+        if (count) {
+            count.textContent = '显示 ' + Math.min(items.length, BAG_RENDER_LIMIT)
+                + ' / ' + items.length + ' 项';
+        }
+    }
+
+    function rerenderBagBody() {
+        var body = $('#bag-body');
+        if (!body) {
+            return;
+        }
+        body.innerHTML = bagBodyHtml();
+        bindBagBody();
+        renderBagList();
+    }
+
+    function bindBagBody() {
+        var bar = $('.bag-filters');
+        if (bar && !bar.dataset.bound) {
+            bar.dataset.bound = '1';
+            bar.addEventListener('click', function (event) {
+                var btn = event.target.closest ? event.target.closest('[data-bag-cat]') : null;
+                if (!btn) {
+                    return;
+                }
+                bagState.category = btn.getAttribute('data-bag-cat') || '';
+                Array.prototype.forEach.call(bar.querySelectorAll('[data-bag-cat]'), function (item) {
+                    item.classList.toggle('active',
+                        (item.getAttribute('data-bag-cat') || '') === bagState.category);
+                });
+                renderBagList();
+            });
+        }
+        var search = $('#bag-search');
+        if (search && !search.dataset.bound) {
+            search.dataset.bound = '1';
+            search.addEventListener('input', function () {
+                bagState.keyword = search.value || '';
+                renderBagList();
+            });
+        }
+    }
+
+    function bindBagInventory() {
+        var panel = $('#bag-panel');
+        if (!panel) {
+            return;
+        }
+        bindBagBody();
+        renderBagList();
+
+        var file = $('#bag-file');
+        if (file) {
+            file.addEventListener('change', function () {
+                var picked = file.files && file.files[0];
+                if (!picked) {
+                    return;
+                }
+                var reader = new FileReader();
+                reader.onload = function () {
+                    importBagText(String(reader.result || ''), picked.name);
+                };
+                reader.readAsText(picked, 'utf-8');
+                file.value = '';
+            });
+        }
+
+        var pasteToggle = $('#bag-paste-toggle');
+        var pasteBox = $('#bag-paste-box');
+        if (pasteToggle && pasteBox) {
+            pasteToggle.addEventListener('click', function () {
+                pasteBox.hidden = !pasteBox.hidden;
+            });
+        }
+        var parsePaste = $('#bag-parse-paste');
+        if (parsePaste) {
+            parsePaste.addEventListener('click', function () {
+                var input = $('#bag-paste');
+                importBagText(input ? input.value : '', '粘贴内容');
+            });
+        }
+
+        var toResource = $('#bag-to-resource');
+        if (toResource) {
+            toResource.addEventListener('click', function () {
+                applyBagToResource();
+            });
+        }
+        var toCalc = $('#bag-to-calc');
+        if (toCalc) {
+            toCalc.addEventListener('click', function () {
+                applyBagToCalc();
+            });
+        }
+        var clear = $('#bag-clear');
+        if (clear) {
+            clear.addEventListener('click', function () {
+                localStorage.removeItem(bagStorageKey());
+                bagState.category = '';
+                bagState.keyword = '';
+                rerenderBagBody();
+                toast('已清空背包导入数据');
+            });
+        }
+    }
+
+    /** 导入一段扫描文本（文件或粘贴） */
+    function importBagText(text, source) {
+        var parsed = parseBagScan(text, source);
+        var total = 0;
+        parsed.categories.forEach(function (category) {
+            total += category.items.length;
+        });
+        if (!total) {
+            toast('没有解析到物品，请确认内容是背包扫描结果文本', 'error');
+            return;
+        }
+        saveBagScan(parsed);
+        bagState.category = '';
+        bagState.keyword = '';
+        rerenderBagBody();
+        ['bag-to-resource', 'bag-to-calc', 'bag-clear'].forEach(function (id) {
+            var btn = $('#' + id);
+            if (btn) {
+                btn.disabled = false;
+            }
+        });
+        toast('已导入 ' + parsed.categories.length + ' 个分类、' + fmt(total) + ' 种物品');
+    }
+
+    /** 把「抽卡资源&摩拉」里的货币写回资源页 */
+    function applyBagToResource() {
+        var data = loadBagScan();
+        if (!data) {
+            return;
+        }
+        var map = {
+            '原石': 'primogems',
+            '摩拉': 'mora',
+            '纠缠之缘': 'intertwinedFates',
+            '相遇之缘': 'acquaintedFates',
+            '创世结晶': 'genesisCrystals'
+        };
+        var body = {};
+        var hits = [];
+        (data.categories || []).forEach(function (category) {
+            category.items.forEach(function (item) {
+                var field = map[item.name];
+                if (field && item.count != null) {
+                    body[field] = item.count;
+                    hits.push(item.name + ' ' + fmt(item.count));
+                }
+            });
+        });
+        if (!hits.length) {
+            toast('没有在扫描结果里找到原石 / 摩拉 / 缘等货币', 'error');
+            return;
+        }
+        api('/api/resources', { method: 'PUT', body: body }).then(function () {
+            toast('已写入资源页：' + hits.join(' · '));
+            loadDashboard();
+        }).catch(function (err) {
+            toast(err.message || '写入资源页失败', 'error');
+        });
+    }
+
+    /** 把扫描到的数量按名称填入材料计算（已有材料） */
+    function applyBagToCalc() {
+        var data = loadBagScan();
+        if (!data) {
+            return;
+        }
+        var owned = loadCalcOwned();
+        var special = {
+            '摩拉': 'mora',
+            '大英雄的经验': 'heroWit',
+            '冒险家的经验': 'adventurerExp',
+            '流浪者的经验': 'wandererAdvice'
+        };
+        var filled = 0;
+        (data.categories || []).forEach(function (category) {
+            category.items.forEach(function (item) {
+                if (item.count == null) {
+                    return;
+                }
+                var field = special[item.name];
+                if (field) {
+                    owned[field] = item.count;
+                }
+                // 材料计算里的材料按 id 存，这里同时存一份名称键，渲染时按名称回填
+                owned['name:' + item.name] = item.count;
+                filled++;
+            });
+        });
+        calcState.owned = owned;
+        saveCalcOwned();
+        toast('已把 ' + fmt(filled) + ' 种物品数量填入材料计算');
+        // 已点过「开始计算」时，重新渲染一次让输入框与差值刷新
+        if (calcState.model) {
+            renderCalcModel();
+        }
+    }
 
     function calcPanelHtml() {
         return '<section class="panel calc-panel" id="calc-panel">'
@@ -2522,6 +2894,16 @@
                 '突破摩拉 ' + fmt(model.weaponPromote.coin));
         }
 
+        var rows = materialRows(totals, model.names);
+        // 背包导入按名称存过数量时，回填到对应材料 id，后面「还差」计算即可直接复用
+        rows.forEach(function (row) {
+            var id = String(row.id);
+            var byName = calcState.owned['name:' + row.name];
+            if (byName !== undefined && calcState.owned[id] === undefined) {
+                calcState.owned[id] = byName;
+            }
+        });
+
         html += '<div class="calc-owned"><h4>已有材料 · 还差</h4>'
             + '<p class="calc-extra">摩拉和经验书默认取自资源页；其他材料按当前背包填写，'
             + '自动保存在本机当前 UID 档案。</p>'
@@ -2531,7 +2913,7 @@
             + ownedRow('adventurerExp', '冒险家的经验', 0, false, '5,000 经验/本')
             + ownedRow('wandererAdvice', '流浪者的经验', 0, false, '1,000 经验/本')
             + (model.weaponExp > 0 ? ownedRow('weaponExp', '已有武器经验', model.weaponExp, true) : '')
-            + materialRows(totals, model.names).map(function (row) {
+            + rows.map(function (row) {
                 return ownedRow(String(row.id), row.name, row.count, true);
             }).join('')
             + '</div>'
