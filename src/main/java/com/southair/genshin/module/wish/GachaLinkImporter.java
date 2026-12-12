@@ -119,6 +119,43 @@ public class GachaLinkImporter {
     private static final long RETRY_INTERVAL_MS = 1200L;
     private static final DateTimeFormatter TIME_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
+    /** 导入进度：按用户保存，前端轮询显示「第几页 / 已读多少条」 */
+    private static final Map<Long, Map<String, Object>> PROGRESS =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** 当前用户正在进行的导入进度；没有任务时 running=false */
+    public static Map<String, Object> progress(Long userId) {
+        Map<String, Object> state = userId == null ? null : PROGRESS.get(userId);
+        if (state == null) {
+            Map<String, Object> idle = new HashMap<>();
+            idle.put("running", false);
+            return idle;
+        }
+        return new HashMap<>(state);
+    }
+
+    private static void publishProgress(Long userId, String pool, int page, int records, String message) {
+        if (userId == null) {
+            return;
+        }
+        Map<String, Object> state = PROGRESS.computeIfAbsent(userId, key -> new HashMap<>());
+        state.put("running", true);
+        if (pool != null) {
+            state.put("pool", pool);
+        }
+        state.put("page", page);
+        state.put("records", records);
+        if (message != null) {
+            state.put("message", message);
+        }
+    }
+
+    private static void finishProgress(Long userId) {
+        if (userId != null) {
+            PROGRESS.remove(userId);
+        }
+    }
+
     private final WishService wishService;
     private final ObjectMapper objectMapper;
 
@@ -160,33 +197,39 @@ public class GachaLinkImporter {
         String[][] types = starrailLink ? STARRAIL_TYPES : GENSHIN_TYPES;
 
         List<GachaItem> items = new ArrayList<>();
-        for (String[] type : types) {
-            fetchType(base, type[0], type[1], items);
-        }
-        if (items.isEmpty()) {
-            throw new BusinessException("链接中没有读到抽卡记录，authkey 可能已失效，请重新复制");
-        }
+        try {
+            for (String[] type : types) {
+                publishProgress(userId, type[1], 0, items.size(), null);
+                fetchType(base, type[0], type[1], items, userId);
+            }
+            publishProgress(userId, null, 0, items.size(), "正在整理记录…");
+            if (items.isEmpty()) {
+                throw new BusinessException("链接中没有读到抽卡记录，authkey 可能已失效，请重新复制");
+            }
 
-        Map<String, Integer> currentPity = applyPity(items);
+            Map<String, Integer> currentPity = applyPity(items);
 
-        String uid = extractUid(url);
-        List<WishRecord> records = new ArrayList<>(items.size());
-        long now = System.currentTimeMillis();
-        for (GachaItem item : items) {
-            WishRecord record = new WishRecord();
-            record.setItemName(item.name);
-            record.setItemType(item.itemType);
-            record.setPool(item.pool);
-            record.setRarity(item.rarity);
-            record.setIsUp(resolveIsUp(item, starrailLink));
-            record.setPityCount(item.pity);
-            record.setWishTime(item.time);
-            record.setUid(uid);
-            record.setClientUid("gacha-" + item.id);
-            record.setEditedAt(now);
-            records.add(record);
+            String uid = extractUid(url);
+            List<WishRecord> records = new ArrayList<>(items.size());
+            long now = System.currentTimeMillis();
+            for (GachaItem item : items) {
+                WishRecord record = new WishRecord();
+                record.setItemName(item.name);
+                record.setItemType(item.itemType);
+                record.setPool(item.pool);
+                record.setRarity(item.rarity);
+                record.setIsUp(resolveIsUp(item, starrailLink));
+                record.setPityCount(item.pity);
+                record.setWishTime(item.time);
+                record.setUid(uid);
+                record.setClientUid("gacha-" + item.id);
+                record.setEditedAt(now);
+                records.add(record);
+            }
+            return wishService.importRecords(userId, gameKey, records, mode, MAX_RECORDS, currentPity);
+        } finally {
+            finishProgress(userId);
         }
-        return wishService.importRecords(userId, gameKey, records, mode, MAX_RECORDS, currentPity);
     }
 
     /** 链接 query 中的 uid，用于多 UID 区分；没有则返回 null。 */
@@ -313,11 +356,12 @@ public class GachaLinkImporter {
         return base + "?" + kept;
     }
 
-    private void fetchType(String base, String gachaType, String pool, List<GachaItem> out) {
+    private void fetchType(String base, String gachaType, String pool, List<GachaItem> out, Long userId) {
         String endId = "0";
         for (int page = 1; page <= MAX_PAGES_PER_TYPE; page++) {
             // 抽卡记录接口对连续请求较敏感，逐页之间稍作间隔
             throttle(page > 1);
+            publishProgress(userId, pool, page, out.size(), null);
             String requestUrl = base + "&gacha_type=" + gachaType + "&page=" + page
                     + "&size=" + PAGE_SIZE + "&end_id=" + endId;
             JsonNode root = requestWithRetry(requestUrl);

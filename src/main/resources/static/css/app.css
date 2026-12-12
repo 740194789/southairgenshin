@@ -6677,6 +6677,22 @@ body[data-view="settings"] {
     color: var(--muted);
 }
 
+/* 抽卡链接导入进度提示 */
+.import-status {
+    position: fixed;
+    right: 20px;
+    bottom: 24px;
+    z-index: 90;
+    padding: 10px 16px;
+    border-radius: 999px;
+    border: 1px solid rgba(211, 188, 142, 0.4);
+    background: rgba(12, 15, 26, 0.94);
+    color: var(--gold-2);
+    font-size: 12.5px;
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.35);
+    backdrop-filter: blur(10px);
+}
+
 /* 拖拽导入高亮 */
 .bag-panel.dragging {
     border-color: rgba(211, 188, 142, 0.6);

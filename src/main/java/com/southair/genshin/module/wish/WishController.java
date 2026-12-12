@@ -233,6 +233,12 @@ public class WishController {
         return R.ok(gachaLinkImporter.importFrom(request.getUrl(), UserContext.require(), game, mode));
     }
 
+    /** 链接导入进度：前端轮询显示「正在读取哪个卡池、第几页、已读多少条」。 */
+    @GetMapping("/import-progress")
+    public R<java.util.Map<String, Object>> importProgress() {
+        return R.ok(GachaLinkImporter.progress(UserContext.require()));
+    }
+
     /**
      * 导出 UIGF v4.2（原神）/ SRGF v1.0（星穹铁道）。
      *

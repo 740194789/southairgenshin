@@ -6427,6 +6427,58 @@
     }
 
     /* 抽卡链接导入：后端代理读取抽卡记录接口，避开浏览器跨域限制 */
+    /* 链接导入时的进度提示：轮询后端「第几页 / 已读多少条」 */
+    function showWishImportStatus(text) {
+        var el = document.getElementById('wish-import-status');
+        if (!el) {
+            el = document.createElement('div');
+            el.id = 'wish-import-status';
+            el.className = 'import-status';
+            document.body.appendChild(el);
+        }
+        el.textContent = text;
+    }
+
+    function stopWishImportStatus() {
+        var el = document.getElementById('wish-import-status');
+        if (el) {
+            el.remove();
+        }
+    }
+
+    function startWishImportProgress() {
+        var stopped = false;
+        var timer = setInterval(function () {
+            if (stopped) {
+                return;
+            }
+            api('/api/wishes/import-progress').then(function (progress) {
+                if (stopped || !progress || !progress.running) {
+                    return;
+                }
+                var parts = [];
+                if (progress.pool) {
+                    parts.push(progress.pool);
+                }
+                if (progress.page) {
+                    parts.push('第 ' + progress.page + ' 页');
+                }
+                if (progress.records) {
+                    parts.push('已读 ' + fmt(progress.records) + ' 条');
+                }
+                showWishImportStatus(progress.message || ('正在读取 ' + parts.join(' · ')));
+            }).catch(function () {
+                // 进度查不到不影响导入本身
+            });
+        }, 700);
+        showWishImportStatus('正在读取抽卡记录…');
+        return function () {
+            stopped = true;
+            clearInterval(timer);
+            stopWishImportStatus();
+        };
+    }
+
     function importFromLink(prefillUrl) {
         var g = gameConfig();
         return openForm('从抽卡链接导入 · ' + g.fullName, [
@@ -6458,16 +6510,19 @@
                 return null;
             }
             toast('正在读取抽卡记录…');
+            var stopImportProgress = startWishImportProgress();
             return api('/api/wishes/import-url?mode=merge', {
                 method: 'POST',
                 body: { url: values.url }
             }).then(function (result) {
+                stopImportProgress();
                 toast('读取完成：新增 ' + result.imported + ' 条'
                     + (result.skipped ? '，跳过重复 ' + result.skipped + ' 条' : '')
                     + (result.filtered ? '，忽略 ' + result.filtered + ' 条' : ''));
                 refreshWishList();
                 return result;
             }).catch(function (err) {
+                stopImportProgress();
                 var message = String(err && err.message ? err.message : '');
                 // authkey 已过期：提示重新获取，而不是只弹一句失败
                 if (/authkey|抽卡记录/i.test(message)) {
