@@ -490,7 +490,8 @@ public class WishService {
         target.setNote(truncate(trim(source.getNote()), 255));
         target.setCaptureTriggered(Boolean.TRUE.equals(source.getCaptureTriggered()));
         String uid = trim(source.getUid());
-        if (uid.isEmpty()) {
+        // 抽卡链接通常不带 uid 参数，此时回退到当前档案 UID（不能对 null 调 isEmpty）
+        if (!StringUtils.hasText(uid)) {
             uid = GameType.profileUid(game);
         }
         target.setUid(truncate(uid, 32));

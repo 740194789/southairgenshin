@@ -1,6 +1,9 @@
 package com.southair.genshin.module.mihoyo;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.southair.genshin.common.BusinessException;
 import com.southair.genshin.common.GameType;
 import com.southair.genshin.module.mihoyo.dto.MihoyoBindRequest;
@@ -42,17 +45,20 @@ public class MihoyoService {
     private final MihoyoApiClient apiClient;
     private final MihoyoAuthCipher cipher;
     private final ProfileService profileService;
+    private final ObjectMapper objectMapper;
     private final Map<String, CachedNote> noteCache = new ConcurrentHashMap<>();
     private final Map<String, CachedJson> recordCache = new ConcurrentHashMap<>();
     /** 人机验证通过后的 x-rpc-challenge，按用户 + 游戏缓存 */
     private final Map<String, String> challengeCache = new ConcurrentHashMap<>();
 
     public MihoyoService(MihoyoBindingRepository repository, MihoyoApiClient apiClient,
-                         MihoyoAuthCipher cipher, ProfileService profileService) {
+                         MihoyoAuthCipher cipher, ProfileService profileService,
+                         ObjectMapper objectMapper) {
         this.repository = repository;
         this.apiClient = apiClient;
         this.cipher = cipher;
         this.profileService = profileService;
+        this.objectMapper = objectMapper;
     }
 
     /* ---------------- 绑定 ---------------- */
@@ -400,25 +406,58 @@ public class MihoyoService {
     }
 
     /**
-     * 已拥有角色列表。
+     * 已拥有角色列表：原神走 character/list，星铁走 hkrpg/avatar/info。
+     *
+     * <p>星铁返回的 avatar_list 结构与原神不同，这里统一归一化成
+     * <code>{list:[{base:{name,rarity,actived_constellation_num},weapon:{name,rarity,affix_level}}]}</code>，
+     * 让收藏页「从米游社同步」两个游戏共用一套解析。</p>
      */
     public com.fasterxml.jackson.databind.JsonNode characters(Long userId, String game, boolean force) {
         String type = GameType.normalize(game);
-        if (GameType.isStarRail(type)) {
-            throw new BusinessException("角色面板目前仅支持原神");
-        }
         MihoyoBinding binding = requireBinding(userId, type);
         String key = cacheKey(userId, type) + "|characters";
         CachedJson cached = cachedJson(key, force);
         if (cached != null) {
             return cached.data;
         }
+        String cookie = cipher.decrypt(binding.getCookieCipher());
+        String challenge = challengeOf(userId, type);
         try {
-            return rememberJson(key, apiClient.characterList(binding.getUid(), binding.getServer(),
-                    cipher.decrypt(binding.getCookieCipher()), challengeOf(userId, type)));
+            com.fasterxml.jackson.databind.JsonNode data = GameType.isStarRail(type)
+                    ? normalizeStarRailCharacters(apiClient.starRailCharacters(binding.getUid(),
+                            binding.getServer(), cookie, challenge))
+                    : apiClient.characterList(binding.getUid(), binding.getServer(), cookie, challenge);
+            return rememberJson(key, data);
         } catch (MihoyoApiException e) {
             throw friendly(e);
         }
+    }
+
+    /** 星铁 avatar_list -> 与原神角色列表一致的结构，方便前端同步收藏 */
+    private JsonNode normalizeStarRailCharacters(JsonNode data) {
+        ObjectNode result = objectMapper.createObjectNode();
+        ArrayNode list = result.putArray("list");
+        for (JsonNode avatar : data.path("avatar_list")) {
+            String name = avatar.path("name").asText("");
+            if (name.isEmpty()) {
+                continue;
+            }
+            ObjectNode item = list.addObject();
+            ObjectNode base = item.putObject("base");
+            base.put("name", name);
+            base.put("rarity", avatar.path("rarity").asInt(0));
+            // 星铁的 rank 就是星魂（命座）层数 0–6
+            base.put("actived_constellation_num", avatar.path("rank").asInt(0));
+            JsonNode equip = avatar.path("equip");
+            if (equip.isObject() && !equip.path("name").asText("").isEmpty()) {
+                ObjectNode weapon = item.putObject("weapon");
+                weapon.put("name", equip.path("name").asText(""));
+                weapon.put("rarity", equip.path("rarity").asInt(0));
+                // 光锥的 rank 是叠影（精炼）等级 1–5
+                weapon.put("affix_level", equip.path("rank").asInt(1));
+            }
+        }
+        return result;
     }
 
     /**

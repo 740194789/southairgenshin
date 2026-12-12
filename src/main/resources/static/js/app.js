@@ -9214,12 +9214,19 @@
         });
     }
 
-    /** 从米游社同步命座（全部已拥有角色）与精炼（仅当前已装备的五星武器） */
+    /**
+     * 从米游社同步命座（全部已拥有角色）与精炼（仅当前已装备的五星武器 / 光锥）。
+     *
+     * 原神返回 character/list（base + weapon），星铁由后端把 hkrpg/avatar/info 归一化成同一结构，
+     * 所以这里按当前游戏取名单与四星判定即可。
+     */
     function syncCollectionFromMihoyo(button) {
         if (!state.profileUid) {
             toast('请先在顶部切换到具体 UID 档案', 'error');
             return;
         }
+        var game = state.game;
+        var weaponLabel = game === 'starrail' ? '光锥' : '武器';
         var label = button.textContent;
         button.disabled = true;
         button.textContent = '同步中…';
@@ -9231,7 +9238,7 @@
             var synced = loadSyncedOwned();
             var manual = loadOwnedData();
             var manualChanged = false;
-            var weaponNames = nameLists('genshin').weapons;
+            var weaponNames = nameLists(game).weapons;
             var characters = 0;
             var weapons = 0;
             list.forEach(function (item) {
@@ -9244,7 +9251,7 @@
                     return;
                 }
                 var rarity = Number(info.rarity) || 0;
-                var four = rarity ? rarity === 4 : isFourStarCharacter('genshin', name);
+                var four = rarity ? rarity === 4 : isFourStarCharacter(game, name);
                 var section = four ? 'characters4' : 'characters5';
                 var constellation = Number(info.actived_constellation_num);
                 if (!isNaN(constellation)) {
@@ -9274,8 +9281,8 @@
                 saveOwnedData(manual);
             }
             saveSyncedOwned(synced);
-            toast('同步完成：角色 ' + characters + ' 名，已装备五星武器 ' + weapons + ' 把'
-                + (weapons ? '' : '（未装备的武器米游社不返回精炼）'));
+            toast('同步完成：角色 ' + characters + ' 名，已装备五星' + weaponLabel + ' ' + weapons + ' 把'
+                + (weapons ? '' : '（未装备的' + weaponLabel + '米游社不返回精炼）'));
             loadCollection();
         }).catch(function (err) {
             toast(err.message || '从米游社同步失败', 'error');
@@ -9298,18 +9305,18 @@
                 + '<div><p class="eyebrow">Collection</p><h2>收藏图鉴</h2>'
                 + '<p class="sub">五星角色 · 五星' + (g.itemTypes[1] === '光锥' ? '光锥' : '武器')
                 + ' · 四星角色'
-                + ' · 角色最高 C6，武器最高 R5'
+                + ' · 角色最高 C6，' + g.itemTypes[1] + '最高 R5'
                 + (game === 'genshin' ? ' · 支持截图识图' : '') + '</p></div>'
                 + '<div class="head-actions">'
-                + (game === 'genshin' && state.profileUid
+                + (state.profileUid
                     ? '<button class="btn btn-outline" id="collection-sync-mihoyo" type="button">'
                     + '从米游社同步</button>'
                     : '')
                 + '<button class="btn btn-primary" id="collection-enter" type="button">+ 录入图鉴</button>'
                 + '</div></div>'
                 + collectionSectionsHtml(game, items || [], owned, synced, g, ocr)
-                + '<p class="foot-tip">手动补充与识图记录保存在本机浏览器，已随全量备份一起导出 / 导入；'
-                + '长按「手动 +N」或「识图 C/R」标签才会清除，抽卡记录会随导入自动更新。</p>';
+                + '<p class="foot-tip">手动补充、识图与米游社同步记录保存在本机浏览器，已随全量备份一起导出 / 导入；'
+                + '长按「手动 +N」「识图 C/R」或「米游社 C/R」标签才会清除，抽卡记录会随导入自动更新。</p>';
 
             $('#collection-enter').addEventListener('click', function () {
                 var actions = [];

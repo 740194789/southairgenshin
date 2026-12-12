@@ -312,6 +312,21 @@ public class MihoyoApiClient {
     }
 
     /**
+     * 星穹铁道已拥有角色：GET /game_record/app/hkrpg/api/avatar/info。
+     *
+     * <p>need_wiki=true 时才返回角色名、星级与已装备光锥（equip），
+     * 与收藏同步需要的光锥精炼口径一致。</p>
+     */
+    public JsonNode starRailCharacters(String uid, String server, String cookie, String challenge) {
+        String query = "need_wiki=true&role_id=" + uid + "&server=" + server;
+        String url = properties.getRecordBase() + "/game_record/app/hkrpg/api/avatar/info?" + query;
+        JsonNode root = recordRequest(HttpMethod.GET, url, query, null, cookie,
+                GameType.STAR_RAIL, challenge);
+        ensureOk(root);
+        return root.path("data");
+    }
+
+    /**
      * 单个角色详情：面板属性、武器、已装备圣遗物与技能。
      */
     public JsonNode characterDetail(String uid, String server, String cookie, long avatarId) {
