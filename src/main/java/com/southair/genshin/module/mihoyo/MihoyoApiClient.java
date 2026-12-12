@@ -267,6 +267,33 @@ public class MihoyoApiClient {
     }
 
     /**
+     * 星穹铁道成就：GET /game_record/app/hkrpg/api/achievement_info。
+     */
+    public JsonNode starRailAchievements(String uid, String server, String cookie, String challenge) {
+        String query = "role_id=" + uid + "&server=" + server;
+        String url = properties.getRecordBase()
+                + "/game_record/app/hkrpg/api/achievement_info?" + query;
+        JsonNode root = recordRequest(HttpMethod.GET, url, query, null, cookie,
+                GameType.STAR_RAIL, challenge);
+        ensureOk(root);
+        return root.path("data");
+    }
+
+    /**
+     * 角色概览 index：stats.achievement_number 是官方统计的已完成成就数。
+     */
+    public JsonNode playerIndex(String game, String uid, String server, String cookie, String challenge) {
+        String query = "role_id=" + uid + "&server=" + server;
+        String path = GameType.isStarRail(game)
+                ? "/game_record/app/hkrpg/api/index"
+                : "/game_record/app/genshin/api/index";
+        String url = properties.getRecordBase() + path + "?" + query;
+        JsonNode root = recordRequest(HttpMethod.GET, url, query, null, cookie, game, challenge);
+        ensureOk(root);
+        return root.path("data");
+    }
+
+    /**
      * 已拥有角色列表。官方接口要求 POST，body 传 role_id 与 server。
      */
     public JsonNode characterList(String uid, String server, String cookie) {

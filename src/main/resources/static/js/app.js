@@ -4092,6 +4092,7 @@
         all: [],
         status: {},
         series: [],
+        officialCount: null,
         manual: {},
         synced: false,
         category: '',
@@ -4102,13 +4103,6 @@
     function loadAchievements(target, compact) {
         var el = target || $('#view-achievements');
         if (!el) {
-            return;
-        }
-        if (state.game !== 'genshin') {
-            el.innerHTML = '<div class="page-head"><div><p class="eyebrow">Achievements</p>'
-                + '<h2>成就管理</h2><p class="sub">当前仅支持原神成就同步</p></div></div>'
-                + '<section class="panel"><p class="panel-desc" style="margin:0">'
-                + '星穹铁道成就暂未接入，切换到原神后可使用。</p></section>';
             return;
         }
         el.innerHTML = '<div class="loading">正在加载成就图鉴…</div>';
@@ -4123,6 +4117,7 @@
             applyAchievementCatalog(results[0]);
             achState.status = extractAchievementStatus(results[1]);
             achState.series = extractAchievementSeries(results[1]);
+            achState.officialCount = extractOfficialCount(results[1]);
             achState.synced = !!results[1];
             bindAchievements(el);
             renderAchievements(el, compact);
@@ -4131,12 +4126,27 @@
         });
     }
 
+    /** index 接口里的官方已完成成就数（stats.achievement_number） */
+    function extractOfficialCount(data) {
+        var stats = data && data.stats;
+        if (!stats) {
+            return null;
+        }
+        var value = Number(stats.achievement_number);
+        return isFinite(value) && value >= 0 ? value : null;
+    }
+
     function loadAchievementCatalog() {
-        var cached = safeParse(localStorage.getItem(ACH_CATALOG_KEY));
+        var cacheKey = ACH_CATALOG_KEY + '_' + state.game;
+        var cached = safeParse(localStorage.getItem(cacheKey));
         if (cached && cached.at && Date.now() - cached.at < 86400000 && cached.data) {
             return Promise.resolve(cached.data);
         }
-        return fetch('https://gi.yatta.moe/api/v2/chs/achievement', {
+        var starrail = state.game === 'starrail';
+        var url = starrail
+            ? 'https://fastly.jsdelivr.net/gh/Mar-7th/StarRailRes@master/index_min/cn/achievements.json'
+            : 'https://gi.yatta.moe/api/v2/chs/achievement';
+        return fetch(url, {
             headers: { Accept: 'application/json' }
         }).then(function (res) {
             if (!res.ok) {
@@ -4144,14 +4154,15 @@
             }
             return res.json();
         }).then(function (root) {
-            if (!root || Number(root.response) !== 200 || !root.data) {
+            var data = starrail ? normalizeStarRailCatalog(root) : (root && root.data);
+            if (!data || (!starrail && Number(root.response) !== 200)) {
                 throw new Error('成就图鉴数据格式不正确');
             }
-            localStorage.setItem(ACH_CATALOG_KEY, JSON.stringify({
+            localStorage.setItem(cacheKey, JSON.stringify({
                 at: Date.now(),
-                data: root.data
+                data: data
             }));
-            return root.data;
+            return data;
         }).catch(function () {
             // 联网失败时退回上一次的缓存图鉴（哪怕已过期），否则成就页会整页报错
             if (cached && cached.data) {
@@ -4159,6 +4170,57 @@
             }
             throw new Error('无法读取在线成就图鉴，请检查网络后重试');
         });
+    }
+
+    /** 星铁图鉴（{id, series_id, title, desc, hide_desc, hide}）转成与原神图鉴一致的结构 */
+    function normalizeStarRailCatalog(raw) {
+        var bySeries = {};
+        Object.keys(raw || {}).forEach(function (id) {
+            var item = raw[id] || {};
+            if (!item.id) {
+                return;
+            }
+            var series = String(item.series_id || '0');
+            if (!bySeries[series]) {
+                bySeries[series] = [];
+            }
+            bySeries[series].push(item);
+        });
+        var catalog = {};
+        Object.keys(bySeries).forEach(function (series) {
+            var list = bySeries[series].slice().sort(function (a, b) {
+                return Number(a.id) - Number(b.id);
+            });
+            var name = '系列 ' + series;
+            for (var i = 0; i < list.length; i++) {
+                if (list[i].title) {
+                    name = list[i].title;
+                    break;
+                }
+            }
+            catalog[series] = {
+                name: name,
+                order: Number(series) || 0,
+                achievementList: {
+                    '0': {
+                        title: name,
+                        details: list.map(function (item, index) {
+                            return {
+                                id: String(item.id),
+                                title: item.title || '未命名成就',
+                                description: item.hide
+                                    ? (item.hide_desc || item.desc || '')
+                                    : (item.desc || ''),
+                                hidden: !!item.hide,
+                                order: index,
+                                rewards: {}
+                            };
+                        })
+                    }
+                }
+            };
+        });
+        return catalog;
     }
 
     function applyAchievementCatalog(catalog) {
@@ -4371,7 +4433,8 @@
                 return;
             }
             if (target.closest && target.closest('#ach-refresh')) {
-                localStorage.removeItem(ACH_CATALOG_KEY);
+                localStorage.removeItem(ACH_CATALOG_KEY + '_genshin');
+                localStorage.removeItem(ACH_CATALOG_KEY + '_starrail');
                 loadAchievements(el, el.id === 'stats-ach-body');
                 return;
             }
@@ -4405,6 +4468,7 @@
         api('/api/mihoyo/achievements?force=true').then(function (data) {
             achState.status = extractAchievementStatus(data);
             achState.series = extractAchievementSeries(data);
+            achState.officialCount = extractOfficialCount(data);
             achState.synced = !!data;
             // 满进度 / 零进度的系列直接推断成已勾选，减少手工量
             var inferred = applySeriesInference();
@@ -4413,7 +4477,10 @@
                 return achievementDone(item.id);
             }).length;
             var seriesCount = (achState.series || []).length;
-            if (achState.all.length && matched === 0) {
+            if (achState.officialCount != null) {
+                toast('同步完成：米游社显示已完成 ' + fmt(achState.officialCount) + ' 项'
+                    + (inferred > 0 ? '，自动勾选 ' + fmt(inferred) + ' 条' : ''));
+            } else if (achState.all.length && matched === 0) {
                 toast(seriesCount
                     ? '已同步 ' + seriesCount + ' 个成就系列的进度；米游社未提供逐条完成状态，可继续用「标记完成」'
                     : '已同步，但米游社没有返回成就数据', 'error');
@@ -4517,7 +4584,13 @@
         var primos = all.reduce(function (sum, item) {
             return sum + achievementPrimos(item);
         }, 0);
-        var percent = all.length ? Math.round(done * 100 / all.length) : 0;
+        // 米游社 index 接口给的官方已完成数优先，本机勾选只作为兜底
+        var official = achState.officialCount;
+        var doneShown = official == null ? done : official;
+        var percent = all.length
+            ? Math.max(0, Math.min(100, Math.round(doneShown * 100 / all.length)))
+            : 0;
+        var isStarRail = state.game === 'starrail';
         var filtered = filteredAchievements();
 
         var actions = (state.profileUid
@@ -4525,29 +4598,33 @@
             : '<button class="btn btn-primary btn-sm" id="ach-add-uid" type="button">添加 UID 档案</button>')
             + '<button class="btn btn-text btn-sm" id="ach-refresh" type="button">刷新图鉴</button>';
 
+        var summary = '共 ' + fmt(all.length) + ' 项 · 已完成 ' + fmt(doneShown)
+            + (official == null ? '' : '（米游社）') + ' · 完成度 ' + percent + '%';
+
         var html;
         if (compact) {
             // 统计页里的分组：不再套一层 page-head，只留一行标题与操作
             html = '<div class="section-head"><h3>成就</h3>'
-                + '<span>共 ' + fmt(all.length) + ' 项 · 完成度 ' + percent + '%</span>'
+                + '<span>' + summary + '</span>'
                 + '<div class="head-actions">' + actions + '</div></div>';
         } else {
             html = '<div class="page-head">'
                 + '<div><p class="eyebrow">Achievements</p><h2>成就管理</h2>'
-                + '<p class="sub">共 ' + all.length + ' 项 · 已完成 ' + done
-                + ' 项 · 完成度 ' + percent + '%</p></div>'
+                + '<p class="sub">' + summary + '</p></div>'
                 + '<div class="head-actions">'
-                + '<span class="head-badge">已完成 <strong>' + done + '</strong></span>'
+                + '<span class="head-badge">已完成 <strong>' + fmt(doneShown) + '</strong></span>'
                 + actions
                 + '<button class="btn btn-text btn-sm" id="ach-back" type="button">返回统计</button>'
                 + '</div></div>';
         }
 
         html += '<div class="stat-grid">'
-            + statCard('全部成就', fmt(all.length), '原神成就图鉴')
-            + statCard('已完成', fmt(done), '完成度 ' + percent + '%', 'gold')
-            + statCard('未完成', fmt(all.length - done), hidden ? '含隐藏 ' + hidden + ' 项' : '')
-            + statCard('成就原石', fmt(primos), '按图鉴奖励统计')
+            + statCard('全部成就', fmt(all.length), isStarRail ? '星穹铁道成就图鉴' : '原神成就图鉴')
+            + statCard('已完成', fmt(doneShown), '完成度 ' + percent + '%', 'gold')
+            + statCard('未完成', fmt(Math.max(0, all.length - doneShown)), hidden ? '含隐藏 ' + hidden + ' 项' : '')
+            + (isStarRail
+                ? statCard('成就系列', fmt(achState.categories.length), '按系列查看进度')
+                : statCard('成就原石', fmt(primos), '按图鉴奖励统计'))
             + '</div>';
 
         if (achState.series && achState.series.length) {

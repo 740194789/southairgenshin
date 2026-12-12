@@ -351,25 +351,52 @@ public class MihoyoService {
     }
 
     /**
-     * 同步原神成就完成状态。
+     * 同步成就完成状态：原神走 POST /api/achievement，星铁走 /hkrpg/api/achievement_info。
+     *
+     * <p>两个游戏的成就接口都只给「系列完成度」或部分条目，所以额外补一次 index 请求，
+     * 把官方统计的 achievement_number 一起返回，前端用它显示真实的已完成数量。</p>
      */
     public com.fasterxml.jackson.databind.JsonNode achievements(Long userId, String game, boolean force) {
         String type = GameType.normalize(game);
-        if (GameType.isStarRail(type)) {
-            throw new BusinessException("成就同步目前仅支持原神");
-        }
         MihoyoBinding binding = requireBinding(userId, type);
         String key = cacheKey(userId, type) + "|achievements";
         CachedJson cached = cachedJson(key, force);
         if (cached != null) {
             return cached.data;
         }
+        String cookie = cipher.decrypt(binding.getCookieCipher());
+        String challenge = challengeOf(userId, type);
         try {
-            return rememberJson(key, apiClient.achievements(binding.getUid(), binding.getServer(),
-                    cipher.decrypt(binding.getCookieCipher()), challengeOf(userId, type)));
+            com.fasterxml.jackson.databind.JsonNode data = GameType.isStarRail(type)
+                    ? apiClient.starRailAchievements(binding.getUid(), binding.getServer(), cookie, challenge)
+                    : apiClient.achievements(binding.getUid(), binding.getServer(), cookie, challenge);
+            return rememberJson(key, attachOfficialStats(data, binding, type, cookie, challenge));
         } catch (MihoyoApiException e) {
             throw friendly(e);
         }
+    }
+
+    /** 把 index 接口里的官方成就统计塞进返回对象，前端据此显示准确数量 */
+    private com.fasterxml.jackson.databind.JsonNode attachOfficialStats(
+            com.fasterxml.jackson.databind.JsonNode data, MihoyoBinding binding, String type,
+            String cookie, String challenge) {
+        if (!(data instanceof com.fasterxml.jackson.databind.node.ObjectNode)) {
+            return data;
+        }
+        com.fasterxml.jackson.databind.node.ObjectNode object = (com.fasterxml.jackson.databind.node.ObjectNode) data;
+        if (object.has("stats")) {
+            return object;
+        }
+        try {
+            com.fasterxml.jackson.databind.JsonNode stats = apiClient.playerIndex(
+                    type, binding.getUid(), binding.getServer(), cookie, challenge).path("stats");
+            if (stats.isObject()) {
+                object.set("stats", stats);
+            }
+        } catch (Exception ignored) {
+            // 统计拿不到就只返回成就数据本身
+        }
+        return object;
     }
 
     /**
