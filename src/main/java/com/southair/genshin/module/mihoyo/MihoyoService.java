@@ -374,12 +374,32 @@ public class MihoyoService {
         String challenge = challengeOf(userId, type);
         try {
             com.fasterxml.jackson.databind.JsonNode data = GameType.isStarRail(type)
-                    ? apiClient.starRailAchievements(binding.getUid(), binding.getServer(), cookie, challenge)
+                    ? starRailAchievementData(binding, cookie, challenge)
                     : apiClient.achievements(binding.getUid(), binding.getServer(), cookie, challenge);
             return rememberJson(key, attachOfficialStats(data, binding, type, cookie, challenge));
         } catch (MihoyoApiException e) {
             throw friendly(e);
         }
+    }
+
+    /**
+     * 星铁成就优先读逐条接口（rpgcultivate，含每条 finished）；取不到时退回战绩 achievement_info（只有系列进度）。
+     *
+     * <p>逐条接口沿用米游社成就 / 养成工具页的登录态，部分账号的 Cookie 没有
+     * <code>e_hkrpg_token</code> 时会失败，此时仍保证系列进度与官方完成数可用。</p>
+     */
+    private com.fasterxml.jackson.databind.JsonNode starRailAchievementData(
+            MihoyoBinding binding, String cookie, String challenge) {
+        try {
+            com.fasterxml.jackson.databind.JsonNode detail = apiClient.starRailAchievementDetails(
+                    binding.getUid(), binding.getServer(), cookie);
+            if (detail.path("achievement_list").isArray() && detail.path("achievement_list").size() > 0) {
+                return detail;
+            }
+        } catch (BusinessException | MihoyoApiException ignored) {
+            // 逐条接口不可用，继续走战绩系列进度
+        }
+        return apiClient.starRailAchievements(binding.getUid(), binding.getServer(), cookie, challenge);
     }
 
     /** 把 index 接口里的官方成就统计塞进返回对象，前端据此显示准确数量 */

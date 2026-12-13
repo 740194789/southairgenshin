@@ -280,6 +280,107 @@ public class MihoyoApiClient {
     }
 
     /**
+     * 星穹铁道逐条成就：GET /event/rpgcultivate/achievement/list（米游社成就 / 养成工具页使用的接口）。
+     *
+     * <p>与战绩的 achievement_info 只给系列进度不同，这里返回
+     * <code>achievement_list[{id, title, finished, ...}]</code> 每条成就的完成状态，
+     * 以及 <code>achievement_series_list</code> 系列进度。接口走 act 域名，不需要 DS；
+     * 需要 <code>e_hkrpg_token</code>，绑定 Cookie 里没有时先用 badge 登录换一个。</p>
+     */
+    public JsonNode starRailAchievementDetails(String uid, String server, String cookie) {
+        String query = "show_hide=true&need_all=true&page_size=10000";
+        String url = properties.getSignBase() + "/event/rpgcultivate/achievement/list?" + query;
+        String activityCookie = cookie;
+        if (cookieValue(cookie, "e_hkrpg_token").isEmpty()) {
+            activityCookie = appendBadgeLogin(uid, server, cookie);
+        }
+        JsonNode root = actRequest(url, activityCookie);
+        if (root.path("retcode").asInt(0) == -100) {
+            // 旧 token 失效：去掉 e_hkrpg_token / e_lrsag 后重新换一个再试一次
+            String refreshed = appendBadgeLogin(uid, server, stripActivityTokens(cookie));
+            if (!cookieValue(refreshed, "e_hkrpg_token").isEmpty()) {
+                root = actRequest(url, refreshed);
+            }
+        }
+        ensureOk(root);
+        return root.path("data");
+    }
+
+    /** 换 badge token 后拼到 Cookie 末尾；换不到时原样返回 */
+    private String appendBadgeLogin(String uid, String server, String cookie) {
+        String extra = badgeLogin(uid, server, cookie);
+        return extra.isEmpty() ? cookie : cookie + "; " + extra;
+    }
+
+    /** 去掉 Cookie 里可能过期的活动 token */
+    private static String stripActivityTokens(String cookie) {
+        StringBuilder builder = new StringBuilder();
+        for (String part : cookie.split(";")) {
+            String trimmed = part.trim();
+            if (trimmed.isEmpty() || trimmed.startsWith("e_hkrpg_token=") || trimmed.startsWith("e_lrsag=")) {
+                continue;
+            }
+            builder.append(trimmed).append("; ");
+        }
+        return builder.toString();
+    }
+
+    /**
+     * 用登录 Cookie 换活动域 token（badge 登录），返回 <code>e_hkrpg_token=...</code> Cookie 片段。
+     *
+     * <p>badge 登录禁止携带 <code>x-rpc-device_id</code>，国服需要 DS；失败时返回空串，
+     * 由调用方退回战绩接口。</p>
+     */
+    private String badgeLogin(String uid, String server, String cookie) {
+        ObjectNode body = objectMapper.createObjectNode();
+        body.put("game_biz", "hkrpg_cn");
+        body.put("lang", "zh-cn");
+        body.put("region", server);
+        body.put("uid", uid);
+        String payload = toJson(body);
+        String url = properties.getSignBase() + "/common/badge/v1/login/account";
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        headers.setAccept(Collections.singletonList(MediaType.APPLICATION_JSON));
+        headers.set("Cookie", cookie);
+        headers.set("User-Agent", properties.getUserAgent());
+        headers.set("DS", ds("", payload));
+        headers.set("x-rpc-app_version", properties.getAppVersion());
+        headers.set("x-rpc-client_type", String.valueOf(properties.getClientType()));
+        headers.set("x-rpc-lang", "zh-cn");
+        headers.set("x-rpc-language", "zh-cn");
+        try {
+            ResponseEntity<String> result = restTemplate.exchange(java.net.URI.create(url), HttpMethod.POST,
+                    new HttpEntity<>(payload, headers), String.class);
+            JsonNode root = tryParse(result.getBody());
+            if (root == null || root.path("retcode").asInt(-1) != 0) {
+                return "";
+            }
+            String token = responseCookie(result.getHeaders(), "e_hkrpg_token");
+            if (token.isEmpty()) {
+                return "";
+            }
+            String risk = responseCookie(result.getHeaders(), "e_lrsag");
+            return "e_hkrpg_token=" + token + (risk.isEmpty() ? "" : "; e_lrsag=" + risk);
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /** 从响应的 Set-Cookie 里取出指定 Cookie 的值 */
+    private static String responseCookie(HttpHeaders headers, String name) {
+        for (String header : headers.getOrDefault("Set-Cookie", Collections.emptyList())) {
+            for (String part : header.split(";")) {
+                String trimmed = part.trim();
+                if (trimmed.startsWith(name + "=")) {
+                    return trimmed.substring(name.length() + 1);
+                }
+            }
+        }
+        return "";
+    }
+
+    /**
      * 角色概览 index：stats.achievement_number 是官方统计的已完成成就数。
      */
     public JsonNode playerIndex(String game, String uid, String server, String cookie, String challenge) {
@@ -689,6 +790,53 @@ public class MihoyoApiClient {
 
     private static boolean isRiskCode(int code) {
         return code == 5003 || code == 1034 || code == 10035 || code == 10041;
+    }
+
+    /**
+     * act 活动域请求：不带 DS，使用活动页的 Origin / Referer。
+     *
+     * <p>成就列表（rpgcultivate）等活动接口只认登录 Cookie + 设备 ID，
+     * 带上战绩接口的 DS 与 webstatic Referer 反而容易被拒。</p>
+     */
+    private JsonNode actRequest(String url, String cookie) {
+        JsonNode root = actRequestOnce(url, cookie, true);
+        // 少数活动接口带 x-rpc-device_id 会被判 -100，去掉设备 ID 再试一次
+        if (root.path("retcode").asInt(0) == -100) {
+            root = actRequestOnce(url, cookie, false);
+        }
+        return root;
+    }
+
+    private JsonNode actRequestOnce(String url, String cookie, boolean withDeviceId) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.setAccept(Collections.singletonList(MediaType.APPLICATION_JSON));
+        headers.set("Cookie", cookie);
+        headers.set("User-Agent", properties.getUserAgent());
+        headers.set("Referer", "https://act.mihoyo.com/");
+        headers.set("Origin", "https://act.mihoyo.com");
+        if (withDeviceId) {
+            headers.set("x-rpc-device_id", deviceId(cookie));
+        }
+        headers.set("x-rpc-lang", "zh-cn");
+        try {
+            ResponseEntity<String> result = restTemplate.exchange(java.net.URI.create(url), HttpMethod.GET,
+                    new HttpEntity<>(headers), String.class);
+            JsonNode parsed = tryParse(result.getBody());
+            if (parsed == null) {
+                throw new BusinessException(502, "米游社接口返回了无法解析的内容，请稍后再试");
+            }
+            return parsed;
+        } catch (RestClientResponseException e) {
+            JsonNode parsed = tryParse(e.getResponseBodyAsString());
+            if (parsed != null && parsed.has("retcode")) {
+                return parsed;
+            }
+            throw new BusinessException(502, "米游社接口请求失败（HTTP " + e.getRawStatusCode() + "）");
+        } catch (ResourceAccessException e) {
+            throw new BusinessException(502, "无法连接米游社接口，请检查网络或代理设置");
+        } catch (Exception e) {
+            throw new BusinessException(502, "调用米游社接口失败：" + e.getMessage());
+        }
     }
 
     /** App 通道请求：client_type=2 + App 盐值 + 移动端 UA */

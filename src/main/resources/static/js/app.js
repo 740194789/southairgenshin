@@ -4593,6 +4593,7 @@
             achState.series = extractAchievementSeries(results[1]);
             achState.officialCount = extractOfficialCount(results[1]);
             achState.synced = !!results[1];
+            applySeriesNames();
             bindAchievements(el);
             renderAchievements(el, compact);
         }).catch(function (err) {
@@ -4600,13 +4601,19 @@
         });
     }
 
-    /** index 接口里的官方已完成成就数（stats.achievement_number） */
+    /** index 接口里的官方已完成成就数（原神 achievement_number，星铁 achievement_num） */
     function extractOfficialCount(data) {
         var stats = data && data.stats;
         if (!stats) {
             return null;
         }
         var value = Number(stats.achievement_number);
+        if (!isFinite(value) || value < 0) {
+            value = Number(stats.achievement_num);
+        }
+        if (!isFinite(value) || value < 0) {
+            value = Number(stats.achievement_count);
+        }
         return isFinite(value) && value >= 0 ? value : null;
     }
 
@@ -4810,21 +4817,57 @@
         }
     }
 
-    /** 米游社返回的是「成就系列」进度（name/percentage/finish_num），单独存一份用于展示 */
+    /** 米游社返回的是「成就系列」进度，单独存一份用于展示（原神给 percentage / finish_num，星铁给 cur / max） */
     function extractAchievementSeries(data) {
-        var list = data && (data.list || data.achievement_list || data.achievements || data.items);
+        var list = data && (data.achievement_series_list
+            || data.list || data.achievement_list || data.achievements || data.items);
         if (!Array.isArray(list)) {
             return [];
         }
         return list.filter(function (item) {
             return item && typeof item === 'object' && (item.name || item.percentage !== undefined);
         }).map(function (item) {
+            var cur = Number(item.cur);
+            var max = Number(item.max);
+            var percentage = Number(item.percentage);
+            if (!isFinite(percentage) && isFinite(cur) && isFinite(max) && max > 0) {
+                percentage = cur * 100 / max;
+            }
+            var finishNum = Number(item.finish_num);
+            if (!isFinite(finishNum) && isFinite(cur)) {
+                finishNum = cur;
+            }
             return {
                 id: String(item.id || ''),
+                seriesId: item.series_id != null ? String(item.series_id) : '',
                 name: item.name || item.title || '未命名系列',
-                percentage: Number(item.percentage) || 0,
-                finishNum: Number(item.finish_num) || 0
+                percentage: isFinite(percentage) ? percentage : 0,
+                max: item.max != null && isFinite(max) ? max : null,
+                finishNum: isFinite(finishNum) ? finishNum : 0
             };
+        });
+    }
+
+    /** 星铁图鉴按 series_id 分组，系列中文名只有米游社返回，同步后回填到分类标题 */
+    function applySeriesNames() {
+        if (state.game !== 'starrail') {
+            return;
+        }
+        var byId = {};
+        (achState.series || []).forEach(function (item) {
+            if (item.seriesId && item.name) {
+                byId[item.seriesId] = item.name;
+            }
+        });
+        (achState.categories || []).forEach(function (category) {
+            var name = byId[category.id];
+            if (!name) {
+                return;
+            }
+            category.name = name;
+            category.items.forEach(function (item) {
+                item.categoryName = name;
+            });
         });
     }
 
@@ -4838,13 +4881,22 @@
             return 0;
         }
         var byName = {};
+        var byId = {};
         series.forEach(function (item) {
             byName[item.name] = item;
+            // 星铁图鉴分类 id 就是官方的 series_id（原神两套 id 不保证一致，仍按名称匹配）
+            if (state.game === 'starrail' && item.seriesId) {
+                byId[item.seriesId] = item;
+            }
         });
         var changed = 0;
         achState.categories.forEach(function (category) {
-            var matched = byName[category.name];
+            var matched = byId[category.id] || byName[category.name];
             if (!matched) {
+                return;
+            }
+            // 星铁 max 为 0 时算不出真实进度，别据此把整个系列判成未完成
+            if (matched.max != null && !(matched.max > 0)) {
                 return;
             }
             var allDone = matched.percentage >= 100;
@@ -4853,6 +4905,10 @@
                 return;
             }
             category.items.forEach(function (item) {
+                // 官方已返回该条的完成状态时不再用系列进度推断
+                if (achState.status[item.id] !== undefined) {
+                    return;
+                }
                 if (achievementDone(item.id) === allDone) {
                     return;
                 }
@@ -4960,6 +5016,7 @@
             achState.series = extractAchievementSeries(data);
             achState.officialCount = extractOfficialCount(data);
             achState.synced = !!data;
+            applySeriesNames();
             // 满进度 / 零进度的系列直接推断成已勾选，减少手工量
             var inferred = applySeriesInference();
             renderAchievements(el);
@@ -4967,8 +5024,10 @@
                 return achievementDone(item.id);
             }).length;
             var seriesCount = (achState.series || []).length;
+            var statusCount = Object.keys(achState.status || {}).length;
             if (achState.officialCount != null) {
                 toast('同步完成：米游社显示已完成 ' + fmt(achState.officialCount) + ' 项'
+                    + (statusCount ? '，逐条状态 ' + fmt(statusCount) + ' 条' : '')
                     + (inferred > 0 ? '，自动勾选 ' + fmt(inferred) + ' 条' : ''));
             } else if (achState.all.length && matched === 0) {
                 toast(seriesCount
@@ -4977,7 +5036,8 @@
             } else if (inferred > 0) {
                 toast('已同步 ' + seriesCount + ' 个系列，按满进度自动勾选 ' + fmt(inferred) + ' 条成就');
             } else {
-                toast('成就状态已同步：已完成 ' + fmt(matched) + ' 项');
+                toast('成就状态已同步：已完成 ' + fmt(matched) + ' 项'
+                    + (statusCount ? '，逐条状态 ' + fmt(statusCount) + ' 条' : ''));
             }
         }).catch(function (err) {
             toast(err.message || '成就同步失败', 'error');
@@ -5124,7 +5184,7 @@
                     var value = Math.max(0, Math.min(100, series.percentage));
                     return '<div class="ach-series-item">'
                         + '<div class="ach-series-head"><span>' + esc(series.name) + '</span>'
-                        + '<em>' + series.percentage + '%</em></div>'
+                        + '<em>' + (Math.round(series.percentage * 10) / 10) + '%</em></div>'
                         + '<div class="ach-series-bar"><i style="width:' + value + '%"></i></div>'
                         + '</div>';
                 }).join('') + '</div>';
