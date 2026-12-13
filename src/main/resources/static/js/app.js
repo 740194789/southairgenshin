@@ -4566,6 +4566,8 @@
         all: [],
         status: {},
         series: [],
+        groups: [],
+        groupOf: {},
         officialCount: null,
         manual: {},
         synced: false,
@@ -4589,6 +4591,8 @@
             : Promise.resolve(null);
         Promise.all([catalogTask, statusTask]).then(function (results) {
             applyAchievementCatalog(results[0]);
+            achState.groups = loadAchievementGroups();
+            buildAchievementGroupIndex();
             achState.status = extractAchievementStatus(results[1]);
             achState.series = extractAchievementSeries(results[1]);
             achState.officialCount = extractOfficialCount(results[1]);
@@ -4934,11 +4938,166 @@
         localStorage.setItem(achievementManualKey(), JSON.stringify(achState.manual || {}));
     }
 
-    function achievementDone(id) {
+    function achievementDoneRaw(id) {
         if (achState.manual[id] !== undefined) {
             return !!achState.manual[id];
         }
         return !!achState.status[id];
+    }
+
+    /** 互斥成就（二选一 / 三选一）同组任一达成，其余默认视为达成 */
+    function achievementDone(id) {
+        if (achievementDoneRaw(id)) {
+            return true;
+        }
+        var group = achState.groupOf && achState.groupOf[id];
+        if (!group) {
+            return false;
+        }
+        for (var i = 0; i < group.length; i++) {
+            if (group[i] !== id && achievementDoneRaw(group[i])) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 同组成就只算一项，返回 { units, done }（完成按官方 / 手动原始状态判断） */
+    function achievementUnitStats(items) {
+        var seen = {};
+        var units = 0;
+        var done = 0;
+        (items || []).forEach(function (item) {
+            var group = achState.groupOf && achState.groupOf[item.id];
+            var key = group ? 'g:' + group.join(',') : 'i:' + item.id;
+            if (seen[key]) {
+                return;
+            }
+            seen[key] = true;
+            units++;
+            var members = group || [item.id];
+            for (var i = 0; i < members.length; i++) {
+                if (achievementDoneRaw(members[i])) {
+                    done++;
+                    break;
+                }
+            }
+        });
+        return { units: units, done: done };
+    }
+
+    var ACH_GROUPS_KEY = 'sg_ach_groups_';
+
+    /**
+     * 星铁互斥成就分组：米游社成就接口把「二选一 / 三选一」的其他成就放在 sub_achievements 里，
+     * 与 parent 一起构成同一组，官方也只按一项计入成就总数。
+     */
+    function extractAchievementGroups(data) {
+        var list = data && data.achievement_list;
+        if (!Array.isArray(list)) {
+            return [];
+        }
+        var groups = [];
+        list.forEach(function (item) {
+            if (!item || item.id == null) {
+                return;
+            }
+            var subs = Array.isArray(item.sub_achievements) ? item.sub_achievements : [];
+            if (!subs.length) {
+                return;
+            }
+            var ids = [String(item.id)];
+            subs.forEach(function (sub) {
+                if (sub && sub.id != null && ids.indexOf(String(sub.id)) < 0) {
+                    ids.push(String(sub.id));
+                }
+            });
+            groups.push(ids);
+        });
+        return groups;
+    }
+
+    function loadAchievementGroups() {
+        if (state.game !== 'starrail') {
+            return [];
+        }
+        var groups = safeParse(localStorage.getItem(ACH_GROUPS_KEY + state.game));
+        return Array.isArray(groups)
+            ? groups.filter(function (ids) {
+                return Array.isArray(ids) && ids.length > 1;
+            })
+            : [];
+    }
+
+    function saveAchievementGroups(groups) {
+        try {
+            localStorage.setItem(ACH_GROUPS_KEY + state.game, JSON.stringify(groups || []));
+        } catch (e) {
+            // 存储失败不影响当前展示
+        }
+    }
+
+    /** 成就 id -> 同组 id 列表（用并查集合并可能重叠的分组，保证传递性） */
+    function buildAchievementGroupIndex() {
+        var parent = {};
+        function find(id) {
+            if (parent[id] === undefined) {
+                parent[id] = id;
+            }
+            while (parent[id] !== id) {
+                parent[id] = parent[parent[id]];
+                id = parent[id];
+            }
+            return id;
+        }
+        (achState.groups || []).forEach(function (ids) {
+            for (var i = 1; i < ids.length; i++) {
+                var a = find(ids[0]);
+                var b = find(ids[i]);
+                if (a !== b) {
+                    parent[b] = a;
+                }
+            }
+        });
+        var components = {};
+        Object.keys(parent).forEach(function (id) {
+            var root = find(id);
+            if (!components[root]) {
+                components[root] = [];
+            }
+            components[root].push(id);
+        });
+        var index = {};
+        Object.keys(components).forEach(function (root) {
+            var ids = components[root];
+            if (ids.length < 2) {
+                return;
+            }
+            ids.forEach(function (id) {
+                index[id] = ids;
+            });
+        });
+        achState.groupOf = index;
+    }
+
+    /** 合并本次同步拿到的分组（新版本可能有新增 / 变动的互斥小组） */
+    function mergeAchievementGroups(groups) {
+        if (!groups || !groups.length) {
+            return;
+        }
+        var seen = {};
+        var merged = [];
+        (achState.groups || []).concat(groups).forEach(function (ids) {
+            var key = ids.slice().sort().join(',');
+            if (seen[key]) {
+                return;
+            }
+            seen[key] = true;
+            merged.push(ids);
+        });
+        achState.groups = merged;
+        saveAchievementGroups(merged);
+        buildAchievementGroupIndex();
     }
 
     function achievementPrimos(item) {
@@ -5016,13 +5175,12 @@
             achState.series = extractAchievementSeries(data);
             achState.officialCount = extractOfficialCount(data);
             achState.synced = !!data;
+            mergeAchievementGroups(extractAchievementGroups(data));
             applySeriesNames();
             // 满进度 / 零进度的系列直接推断成已勾选，减少手工量
             var inferred = applySeriesInference();
             renderAchievements(el);
-            var matched = achState.all.filter(function (item) {
-                return achievementDone(item.id);
-            }).length;
+            var matched = achievementUnitStats(achState.all).done;
             var seriesCount = (achState.series || []).length;
             var statusCount = Object.keys(achState.status || {}).length;
             if (achState.officialCount != null) {
@@ -5125,9 +5283,10 @@
         // 统计页内的分组容器用紧凑标题，独立成就页用完整页头
         compact = compact || el.id === 'stats-ach-body';
         var all = achState.all;
-        var done = all.filter(function (item) {
-            return achievementDone(item.id);
-        }).length;
+        // 二选一 / 三选一这类互斥成就按一组算一项，进度上限才与米游社一致
+        var unitStats = achievementUnitStats(all);
+        var totalUnits = unitStats.units;
+        var done = unitStats.done;
         var hidden = all.filter(function (item) {
             return item.hidden;
         }).length;
@@ -5137,8 +5296,8 @@
         // 米游社 index 接口给的官方已完成数优先，本机勾选只作为兜底
         var official = achState.officialCount;
         var doneShown = official == null ? done : official;
-        var percent = all.length
-            ? Math.max(0, Math.min(100, Math.round(doneShown * 100 / all.length)))
+        var percent = totalUnits
+            ? Math.max(0, Math.min(100, Math.round(doneShown * 100 / totalUnits)))
             : 0;
         var isStarRail = state.game === 'starrail';
         var filtered = filteredAchievements();
@@ -5148,7 +5307,7 @@
             : '<button class="btn btn-primary btn-sm" id="ach-add-uid" type="button">添加 UID 档案</button>')
             + '<button class="btn btn-text btn-sm" id="ach-refresh" type="button">刷新图鉴</button>';
 
-        var summary = '共 ' + fmt(all.length) + ' 项 · 已完成 ' + fmt(doneShown)
+        var summary = '共 ' + fmt(totalUnits) + ' 项 · 已完成 ' + fmt(doneShown)
             + (official == null ? '' : '（米游社）') + ' · 完成度 ' + percent + '%';
 
         var html;
@@ -5169,9 +5328,11 @@
         }
 
         html += '<div class="stat-grid">'
-            + statCard('全部成就', fmt(all.length), isStarRail ? '星穹铁道成就图鉴' : '原神成就图鉴')
+            + statCard('全部成就', fmt(totalUnits), isStarRail
+                ? ('星穹铁道成就图鉴' + (achState.groups && achState.groups.length ? ' · 互斥成就已合并' : ''))
+                : '原神成就图鉴')
             + statCard('已完成', fmt(doneShown), '完成度 ' + percent + '%', 'gold')
-            + statCard('未完成', fmt(Math.max(0, all.length - doneShown)), hidden ? '含隐藏 ' + hidden + ' 项' : '')
+            + statCard('未完成', fmt(Math.max(0, totalUnits - doneShown)), hidden ? '含隐藏 ' + hidden + ' 项' : '')
             + (isStarRail
                 ? statCard('成就系列', fmt(achState.categories.length), '按系列查看进度')
                 : statCard('成就原石', fmt(primos), '按图鉴奖励统计'))
@@ -5190,14 +5351,13 @@
                 }).join('') + '</div>';
         }
 
-        var categories = [{ id: '', name: '全部', count: all.length }].concat(
+        var categories = [{ id: '', name: '全部', count: totalUnits }].concat(
             achState.categories.map(function (category) {
+                var stats = achievementUnitStats(category.items);
                 return {
                     id: category.id,
                     name: category.name,
-                    count: category.items.filter(function (item) {
-                        return achievementDone(item.id);
-                    }).length + ' / ' + category.items.length
+                    count: stats.done + ' / ' + stats.units
                 };
             })
         );
