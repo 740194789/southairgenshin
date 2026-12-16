@@ -21,162 +21,223 @@
     </view>
   </view>
 
-  <view class="group-head">
-    <view class="group-title">资源存量</view>
-    <view class="group-hint">各货币实时余额</view>
+  <view class="stats-tabs">
+    <view class="stats-tab {{resourceTab === item.key ? 'active' : ''}}" wx:for="{{resourceTabs}}" wx:key="key"
+          bindtap="onSelectResourceTab" data-tab="{{item.key}}">{{item.label}}</view>
   </view>
 
-  <view class="stat-grid">
-    <view class="stat-card">
-      <view class="stat-label">{{g.currency}}</view>
-      <view class="stat-value">{{res.primogemsText}}</view>
-      <view class="stat-extra">≈ {{res.pullsFromPrimogems}} 抽</view>
+  <!-- 资源 -->
+  <view hidden="{{resourceTab !== 'overview'}}">
+    <view class="group-head">
+      <view class="group-title">资源存量</view>
+      <view class="group-hint">各货币实时余额</view>
     </view>
-    <view class="stat-card">
-      <view class="stat-label">{{g.credit}}</view>
-      <view class="stat-value">{{res.moraText}}</view>
-      <view class="stat-extra">游戏内货币</view>
-    </view>
-    <view class="stat-card">
-      <view class="stat-label">{{g.fateLimited}}</view>
-      <view class="stat-value">{{res.intertwinedFatesText}}</view>
-      <view class="stat-extra">限定池抽数</view>
-    </view>
-    <view class="stat-card">
-      <view class="stat-label">{{g.fateStandard}}</view>
-      <view class="stat-value">{{res.acquaintedFatesText}}</view>
-      <view class="stat-extra">常驻池抽数 · 不计入可抽数</view>
-    </view>
-    <view class="stat-card">
-      <view class="stat-label">{{g.genesisCrystal}}</view>
-      <view class="stat-value">{{res.genesisCrystalsText}}</view>
-      <view class="stat-extra">可兑换 {{g.currency}}</view>
-    </view>
-  </view>
 
-  <view class="group-head" wx:if="{{game === 'genshin'}}">
-    <view class="group-title">养成规划</view>
-    <view class="group-hint">经验素材与养成经验</view>
-  </view>
-
-  <view class="resource-tools" wx:if="{{game === 'genshin'}}">
-    <view class="tool-btn {{showStock ? 'active' : ''}}" bindtap="toggleStock">经验素材</view>
-    <view class="tool-btn {{showExp ? 'active' : ''}}" bindtap="toggleExp">养成经验</view>
-  </view>
-
-  <view class="panel" wx:if="{{game === 'genshin' && showStock}}">
-    <view class="panel-title">经验素材</view>
-    <view class="panel-desc">当前持有数量，在「编辑资源」里修改。</view>
-    <view class="stock-grid">
-      <view class="stock-item" wx:for="{{stockItems}}" wx:key="label">
-        <view class="stock-label">{{item.label}}</view>
-        <view class="stock-value">{{item.valueText}}</view>
-        <view class="stock-note">{{item.note}}</view>
+    <view class="stat-grid">
+      <view class="stat-card">
+        <view class="stat-label">{{g.currency}}</view>
+        <view class="stat-value">{{res.primogemsText}}</view>
+        <view class="stat-extra">≈ {{res.pullsFromPrimogems}} 抽</view>
+      </view>
+      <view class="stat-card">
+        <view class="stat-label">{{g.credit}}</view>
+        <view class="stat-value">{{res.moraText}}</view>
+        <view class="stat-extra">游戏内货币</view>
+      </view>
+      <view class="stat-card">
+        <view class="stat-label">{{g.fateLimited}}</view>
+        <view class="stat-value">{{res.intertwinedFatesText}}</view>
+        <view class="stat-extra">限定池抽数</view>
+      </view>
+      <view class="stat-card">
+        <view class="stat-label">{{g.fateStandard}}</view>
+        <view class="stat-value">{{res.acquaintedFatesText}}</view>
+        <view class="stat-extra">常驻池抽数 · 不计入可抽数</view>
+      </view>
+      <view class="stat-card">
+        <view class="stat-label">{{g.genesisCrystal}}</view>
+        <view class="stat-value">{{res.genesisCrystalsText}}</view>
+        <view class="stat-extra">可兑换 {{g.currency}}</view>
       </view>
     </view>
+
+    <view class="panel">
+      <view class="panel-title">抽数换算</view>
+      <view class="panel-desc">常驻池抽数（{{g.fateStandard}}）不计入货币折算与合计可抽。</view>
+
+      <view class="convert-item">
+        <view class="convert-line">
+          <text class="convert-label">每日积累</text>
+          <text class="convert-value">+{{res.dailyPrimogemsText}} {{g.currency}}/天</text>
+        </view>
+        <view class="convert-note">≈ {{res.dailyPulls}} 抽/天 · 每天自动计入资源</view>
+      </view>
+
+      <view class="convert-item">
+        <view class="convert-line">
+          <text class="convert-label">{{g.currency}}可兑换</text>
+          <text class="convert-value">{{res.pullsFromPrimogemsText}} 抽</text>
+        </view>
+        <view class="convert-note">余 {{res.primogemsRemainderText}} {{g.currency}} · 1 抽 = {{res.primogemsPerPull}} {{g.currency}}</view>
+      </view>
+
+      <view class="convert-item">
+        <view class="convert-line">
+          <text class="convert-label">限定抽数折算</text>
+          <text class="convert-value">{{res.primogemsFromFatesText}} {{g.currency}}</text>
+        </view>
+        <view class="convert-note">{{g.fateLimited}} × {{res.primogemsPerPull}}</view>
+      </view>
+
+      <view class="convert-item highlight">
+        <view class="convert-line">
+          <text class="convert-label">合计可抽</text>
+          <text class="convert-value">{{res.totalPullsText}} 抽</text>
+        </view>
+        <view class="convert-note">货币 + 限定抽数折算 {{res.totalPrimogemsText}} {{g.currency}}</view>
+      </view>
+    </view>
+
+    <view class="panel">
+      <view class="panel-title">数据存在哪</view>
+      <view class="panel-desc">离线版不连接服务器，所有记录与资源都保存在本机小程序缓存中（按原神 / 星穹铁道分开存放）。</view>
+      <view class="foot-tip">1. 卸载小程序、清理微信缓存或更换手机，数据不会自动同步，建议定期在「统计」页导出备份。</view>
+      <view class="foot-tip">2. 网页版数据存在电脑服务端的 H2 数据库，与小程序缓存互不相通，可导出 JSON 备份后在小程序里导入。</view>
+      <view class="foot-tip">3. 离线版暂不支持截图识别，可直接手动录入，或在「抽卡」页用「链接导入」读取米游社抽卡记录。</view>
+    </view>
   </view>
 
-  <view class="panel" wx:if="{{game === 'genshin' && showExp}}">
-    <view class="panel-title">养成经验</view>
-    <view class="panel-desc">按持有经验素材推算可练到的等级，数量在「经验素材」里查看。</view>
+  <!-- 养成规划 -->
+  <view hidden="{{resourceTab !== 'growth'}}">
+    <block wx:if="{{game === 'genshin'}}">
+      <view class="group-head">
+        <view class="group-title">养成规划</view>
+        <view class="group-hint">经验素材与养成经验</view>
+      </view>
 
-    <view class="exp-card">
-      <view class="exp-card-title">角色经验书</view>
-      <view class="exp-total">合计经验 {{exp.charTotalText}}</view>
-      <view class="form-row">
-        <text class="form-label">角色</text>
-        <view class="exp-char-pick" bindtap="onOpenPicker">
-          <text>{{selectedChar || '选择角色'}}</text>
-          <text class="exp-char-arrow">›</text>
+      <view class="resource-tools">
+        <view class="tool-btn {{showStock ? 'active' : ''}}" bindtap="toggleStock">经验素材</view>
+        <view class="tool-btn {{showExp ? 'active' : ''}}" bindtap="toggleExp">养成经验</view>
+      </view>
+
+      <view class="panel" wx:if="{{showStock}}">
+        <view class="panel-title">经验素材</view>
+        <view class="panel-desc">当前持有数量，在「编辑资源」里修改。</view>
+        <view class="stock-grid">
+          <view class="stock-item" wx:for="{{stockItems}}" wx:key="label">
+            <view class="stock-label">{{item.label}}</view>
+            <view class="stock-value">{{item.valueText}}</view>
+            <view class="stock-note">{{item.note}}</view>
+          </view>
         </view>
       </view>
-      <view class="form-row">
-        <text class="form-label">当前等级</text>
-        <input class="form-control" type="number" min="1" max="90" value="{{charFrom}}" bindinput="onCharFromInput" placeholder="1–90"/>
-      </view>
-      <view class="form-row">
-        <text class="form-label">目标等级</text>
-        <input class="form-control" type="number" min="1" max="90" value="{{charTo}}" bindinput="onCharToInput" placeholder="1–90"/>
-      </view>
-      <view class="exp-error" wx:if="{{levelError}}">{{levelError}}</view>
-      <view class="exp-actions">
-        <view class="btn btn-outline btn-sm" bindtap="onAddChar">保留结果</view>
-      </view>
-      <view class="exp-result">{{exp.charPreviewText}}</view>
-      <view class="exp-note">等级范围 1–90；目标等级不能低于当前等级。</view>
-      <view class="exp-plan" wx:if="{{charPlanView.length}}">
-        <view class="exp-plan-row" wx:for="{{charPlanView}}" wx:key="index">
-          <text>{{item.name}} · Lv {{item.fromLevel}} → Lv {{item.toLevel}} · 需 {{item.expText}}</text>
-          <view class="exp-row-del" data-index="{{index}}" bindtap="onRemoveChar">×</view>
+
+      <view class="panel" wx:if="{{showExp}}">
+        <view class="panel-title">养成经验</view>
+        <view class="panel-desc">按持有经验素材推算可练到的等级，数量在「经验素材」里查看。</view>
+
+        <view class="exp-card">
+          <view class="exp-card-title">角色经验书</view>
+          <view class="exp-total">合计经验 {{exp.charTotalText}}</view>
+          <view class="form-row">
+            <text class="form-label">角色</text>
+            <view class="exp-char-pick" bindtap="onOpenPicker">
+              <text>{{selectedChar || '选择角色'}}</text>
+              <text class="exp-char-arrow">›</text>
+            </view>
+          </view>
+          <view class="form-row">
+            <text class="form-label">当前等级</text>
+            <input class="form-control" type="number" min="1" max="90" value="{{charFrom}}" bindinput="onCharFromInput" placeholder="1–90"/>
+          </view>
+          <view class="form-row">
+            <text class="form-label">目标等级</text>
+            <input class="form-control" type="number" min="1" max="90" value="{{charTo}}" bindinput="onCharToInput" placeholder="1–90"/>
+          </view>
+          <view class="exp-error" wx:if="{{levelError}}">{{levelError}}</view>
+          <view class="exp-actions">
+            <view class="btn btn-outline btn-sm" bindtap="onAddChar">保留结果</view>
+          </view>
+          <view class="exp-result">{{exp.charPreviewText}}</view>
+          <view class="exp-note">等级范围 1–90；目标等级不能低于当前等级。</view>
+          <view class="exp-plan" wx:if="{{charPlanView.length}}">
+            <view class="exp-plan-row" wx:for="{{charPlanView}}" wx:key="index">
+              <text>{{item.name}} · Lv {{item.fromLevel}} → Lv {{item.toLevel}} · 需 {{item.expText}}</text>
+              <view class="exp-row-del" data-index="{{index}}" bindtap="onRemoveChar">×</view>
+            </view>
+            <view class="exp-sum">已保留 {{charPlanView.length}} 个角色 · 合计需要 {{exp.planNeedText}} · {{exp.planDiffText}}</view>
+          </view>
+          <view class="exp-flower">
+            <view class="exp-flower-head">
+              <text>经验花</text>
+              <picker range="{{wlLevels}}" value="{{wlIndex}}" bindchange="onWlChange">
+                <view class="exp-wl-picker">{{wlLevels[wlIndex]}} ›</view>
+              </picker>
+            </view>
+            <view class="exp-flower-per">{{exp.flowerPerText}}</view>
+            <view class="exp-result">{{exp.flowerPreviewText}}</view>
+            <view class="exp-sum" wx:if="{{exp.flowerSumText}}">{{exp.flowerSumText}}</view>
+          </view>
         </view>
-        <view class="exp-sum">已保留 {{charPlanView.length}} 个角色 · 合计需要 {{exp.planNeedText}} · {{exp.planDiffText}}</view>
-      </view>
-      <view class="exp-flower">
-        <view class="exp-flower-head">
-          <text>经验花</text>
-          <picker range="{{wlLevels}}" value="{{wlIndex}}" bindchange="onWlChange">
-            <view class="exp-wl-picker">{{wlLevels[wlIndex]}} ›</view>
-          </picker>
+
+        <view class="exp-card">
+          <view class="exp-card-title">圣遗物经验</view>
+          <view class="exp-total">合计经验 {{exp.artTotalText}}</view>
+          <view class="exp-result">可升满 <text class="exp-strong">{{exp.artCount}}</text> 个五星圣遗物（+0 → +20） · 剩余 {{exp.artRestText}} 经验</view>
+          <view class="exp-note">{{exp.artNote}}</view>
         </view>
-        <view class="exp-flower-per">{{exp.flowerPerText}}</view>
-        <view class="exp-result">{{exp.flowerPreviewText}}</view>
-        <view class="exp-sum" wx:if="{{exp.flowerSumText}}">{{exp.flowerSumText}}</view>
+
+        <view class="foot-tip">经验书 20,000 / 5,000 / 1,000；祝圣油膏 2,500、祝圣精华 10,000。</view>
       </view>
-    </view>
-
-    <view class="exp-card">
-      <view class="exp-card-title">圣遗物经验</view>
-      <view class="exp-total">合计经验 {{exp.artTotalText}}</view>
-      <view class="exp-result">可升满 <text class="exp-strong">{{exp.artCount}}</text> 个五星圣遗物（+0 → +20） · 剩余 {{exp.artRestText}} 经验</view>
-      <view class="exp-note">{{exp.artNote}}</view>
-    </view>
-
-    <view class="foot-tip">经验书 20,000 / 5,000 / 1,000；祝圣油膏 2,500、祝圣精华 10,000。</view>
-  </view>
-
-  <view class="panel">
-    <view class="panel-title">抽数换算</view>
-    <view class="panel-desc">常驻池抽数（{{g.fateStandard}}）不计入货币折算与合计可抽。</view>
-
-    <view class="convert-item">
-      <view class="convert-line">
-        <text class="convert-label">每日积累</text>
-        <text class="convert-value">+{{res.dailyPrimogemsText}} {{g.currency}}/天</text>
-      </view>
-      <view class="convert-note">≈ {{res.dailyPulls}} 抽/天 · 每天自动计入资源</view>
-    </view>
-
-    <view class="convert-item">
-      <view class="convert-line">
-        <text class="convert-label">{{g.currency}}可兑换</text>
-        <text class="convert-value">{{res.pullsFromPrimogemsText}} 抽</text>
-      </view>
-      <view class="convert-note">余 {{res.primogemsRemainderText}} {{g.currency}} · 1 抽 = {{res.primogemsPerPull}} {{g.currency}}</view>
-    </view>
-
-    <view class="convert-item">
-      <view class="convert-line">
-        <text class="convert-label">限定抽数折算</text>
-        <text class="convert-value">{{res.primogemsFromFatesText}} {{g.currency}}</text>
-      </view>
-      <view class="convert-note">{{g.fateLimited}} × {{res.primogemsPerPull}}</view>
-    </view>
-
-    <view class="convert-item highlight">
-      <view class="convert-line">
-        <text class="convert-label">合计可抽</text>
-        <text class="convert-value">{{res.totalPullsText}} 抽</text>
-      </view>
-      <view class="convert-note">货币 + 限定抽数折算 {{res.totalPrimogemsText}} {{g.currency}}</view>
+    </block>
+    <view wx:else class="panel">
+      <view class="panel-desc" style="margin:0">养成经验与经验花目前仅支持原神。</view>
     </view>
   </view>
 
-  <view class="panel">
-    <view class="panel-title">数据存在哪</view>
-    <view class="panel-desc">离线版不连接服务器，所有记录与资源都保存在本机小程序缓存中（按原神 / 星穹铁道分开存放）。</view>
-    <view class="foot-tip">1. 卸载小程序、清理微信缓存或更换手机，数据不会自动同步，建议定期在「统计」页导出备份。</view>
-    <view class="foot-tip">2. 网页版数据存在电脑服务端的 H2 数据库，与小程序缓存互不相通，可导出 JSON 备份后在小程序里导入。</view>
-    <view class="foot-tip">3. 离线版暂不支持截图识别，可直接手动录入，或在「抽卡」页用「链接导入」读取米游社抽卡记录。</view>
+  <!-- 背包库存 -->
+  <view hidden="{{resourceTab !== 'bag'}}">
+    <block wx:if="{{game === 'genshin'}}">
+      <view class="panel bag-panel">
+        <view class="panel-title">背包库存</view>
+        <view class="panel-desc">把背包扫描脚本生成的 txt 通过微信「文件传输助手」发给自己，再点「导入扫描结果」从聊天记录选择；
+          也可以直接粘贴扫描文本。导入后按分类查看、搜索，原石 / 摩拉 / 缘等货币与狗粮经验会自动写入「资源」。</view>
+        <view class="toolbar">
+          <view class="btn btn-primary btn-sm" bindtap="onImportBagFile">导入扫描结果</view>
+          <view class="btn btn-text btn-sm" bindtap="toggleBagPaste">{{bagPasteVisible ? '收起粘贴' : '粘贴导入'}}</view>
+          <view class="btn btn-outline btn-sm {{bagRows.length ? '' : 'disabled'}}" bindtap="clearBag">清空</view>
+        </view>
+        <view wx:if="{{bagPasteVisible}}" class="bag-paste">
+          <textarea class="link-input ai-textarea" value="{{bagPasteText}}" bindinput="onBagPasteInput" maxlength="-1"
+                    placeholder="把「背包扫描结果」整段文字粘贴到这里"></textarea>
+          <view class="toolbar">
+            <view class="btn btn-primary btn-sm" bindtap="importBagPaste">解析粘贴内容</view>
+          </view>
+        </view>
+        <view wx:if="{{bagMeta}}" class="bag-meta">{{bagMeta}}</view>
+        <block wx:if="{{bagCats.length}}">
+          <view class="bag-filters">
+            <view class="bag-filter {{bagCat === '' ? 'active' : ''}}" bindtap="onBagCat" data-cat="">全部<text class="bag-filter-num">{{bagTotalCount}}</text></view>
+            <view class="bag-filter {{bagCat === item.name ? 'active' : ''}}" wx:for="{{bagCats}}" wx:key="name"
+                  bindtap="onBagCat" data-cat="{{item.name}}">{{item.name}}<text class="bag-filter-num">{{item.count}}</text></view>
+          </view>
+          <input class="wish-search bag-search" type="text" value="{{bagKeyword}}" placeholder="搜索物品名称" bindinput="onBagSearch"/>
+          <view class="bag-count">{{bagCountText}}</view>
+          <view wx:if="{{bagRows.length}}" class="bag-list">
+            <view class="bag-row" wx:for="{{bagRows}}" wx:key="index">
+              <text class="bag-name">{{item.name}}</text>
+              <text class="bag-cat">{{item.category}}</text>
+              <text class="bag-num {{item.countText === '×?' ? 'unknown' : ''}}">{{item.countText}}</text>
+            </view>
+          </view>
+          <view wx:else class="empty">没有符合条件的物品</view>
+        </block>
+        <view wx:else class="empty">还没有导入背包扫描结果</view>
+      </view>
+    </block>
+    <view wx:else class="panel">
+      <view class="panel-desc" style="margin:0">背包扫描导入目前仅支持原神。</view>
+    </view>
   </view>
 </view>
 

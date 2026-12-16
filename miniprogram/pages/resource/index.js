@@ -3,6 +3,7 @@ var store = require('../../utils/store');
 var gameLib = require('../../utils/game');
 var avatars = require('../../utils/avatars');
 var ai = require('../../utils/ai');
+var file = require('../../utils/file');
 
 var CHAR_NAMES = Object.keys(avatars.genshin || {}).filter(function (name) {
   return name !== '旅行者';
@@ -59,6 +60,83 @@ function readCharLevels(fromText, toText) {
 
 var CHAR_ITEM_EXP = { heroWit: 20000, adventurerExp: 5000, wandererAdvice: 1000 };
 var ART_ITEM_EXP = { sanctifyingUnction: 2500, sanctifyingEssence: 10000 };
+
+/* 背包扫描结果：本机缓存键、列表渲染上限与并入资源的分组 */
+var BAG_KEY = 'sg_bag_scan_';
+var BAG_RENDER_LIMIT = 200;
+var BAG_MERGED_CATEGORIES = ['抽卡资源&摩拉', '狗粮经验'];
+var BAG_RESOURCE_FIELDS = {
+  '原石': 'primogems',
+  '摩拉': 'mora',
+  '纠缠之缘': 'intertwinedFates',
+  '相遇之缘': 'acquaintedFates',
+  '创世结晶': 'genesisCrystals',
+  '祝圣油膏': 'sanctifyingUnction',
+  '祝圣精华': 'sanctifyingEssence'
+};
+
+/**
+ * 解析「背包扫描结果」文本（与电脑端同一格式）：
+ *   【分类】已识别/总数 种
+ *     物品名 ×数量        （×? 表示数量未识别）
+ * 其余说明、统计、未识别明细一律忽略。
+ */
+function parseBagScan(text, sourceName) {
+  var lines = String(text || '').split(/\r?\n/);
+  var data = { at: '', source: sourceName || '', categories: [] };
+  var current = null;
+  lines.forEach(function (raw) {
+    var line = raw.replace(/\s+$/, '');
+    if (!line.trim()) {
+      return;
+    }
+    var timeMatch = /^时间：\s*(.+?)(?:\s+耗时|$)/.exec(line);
+    if (timeMatch) {
+      data.at = timeMatch[1].trim();
+      return;
+    }
+    var head = /^【([^】]+)】\s*(\d+)\s*\/\s*(\d+)\s*种/.exec(line);
+    if (head) {
+      current = {
+        name: head[1].trim(),
+        found: Number(head[2]),
+        total: Number(head[3]),
+        items: []
+      };
+      data.categories.push(current);
+      return;
+    }
+    if (!current) {
+      return;
+    }
+    // 物品行固定「两个空格 + 名称 + 空格 + ×数量」，更深缩进的是未识别明细
+    if (!/^\s{2}\S/.test(line) || /^\s{4,}/.test(line)) {
+      return;
+    }
+    var item = /^\s{2}(.+?)\s*×\s*(\d+|\?)\s*$/.exec(line);
+    if (!item) {
+      return;
+    }
+    current.items.push({
+      name: item[1].trim(),
+      count: item[2] === '?' ? null : Number(item[2])
+    });
+  });
+  return data;
+}
+
+function bagKey(game) {
+  return BAG_KEY + game;
+}
+
+function loadBagScan(game) {
+  var data = wx.getStorageSync(bagKey(game));
+  return data && typeof data === 'object' ? data : null;
+}
+
+function saveBagScan(game, data) {
+  wx.setStorageSync(bagKey(game), data);
+}
 
 /* 地脉衍出·启示之花：每次消耗 20 树脂，掉落数量随世界等级变化 */
 var EXP_FLOWER_REWARDS = {
@@ -134,6 +212,12 @@ Page({
     statusBarHeight: 20,
     game: 'genshin',
     g: gameLib.config('genshin'),
+    resourceTab: 'overview',
+    resourceTabs: [
+      { key: 'overview', label: '资源' },
+      { key: 'growth', label: '养成规划' },
+      { key: 'bag', label: '背包库存' }
+    ],
     res: {},
     editing: false,
     exp: {},
@@ -149,6 +233,15 @@ Page({
     levelError: '',
     wlLevels: WL_LEVELS,
     wlIndex: 8,
+    bagMeta: '',
+    bagCats: [],
+    bagCat: '',
+    bagTotalCount: 0,
+    bagKeyword: '',
+    bagRows: [],
+    bagCountText: '',
+    bagPasteVisible: false,
+    bagPasteText: '',
     aiVisible: false,
     aiText: '',
     aiError: '',
@@ -212,6 +305,7 @@ Page({
       ]
     });
     this.applyExp();
+    this.refreshBag(game);
   },
 
   /** 按当前资源数量与当前等级重新计算养成经验 */
@@ -297,6 +391,171 @@ Page({
 
   toggleExp: function () {
     this.setData({ showExp: !this.data.showExp });
+  },
+
+  /* ---------------- 资源 / 养成规划 / 背包库存 分组 ---------------- */
+
+  onSelectResourceTab: function (event) {
+    var tab = event.currentTarget.dataset.tab || 'overview';
+    if (tab === this.data.resourceTab) {
+      return;
+    }
+    this.setData({ resourceTab: tab });
+    wx.pageScrollTo({ scrollTop: 0, duration: 0 });
+  },
+
+  /** 读取本机背包扫描结果，按分类 / 关键词筛出要展示的物品 */
+  refreshBag: function (game) {
+    var data = loadBagScan(game);
+    var cat = this.data.bagCat || '';
+    var keyword = (this.data.bagKeyword || '').trim().toLowerCase();
+    var cats = [];
+    var total = 0;
+    var rows = [];
+    var visibleCount = 0;
+    if (data) {
+      (data.categories || []).forEach(function (category) {
+        if (BAG_MERGED_CATEGORIES.indexOf(category.name) >= 0) {
+          return;
+        }
+        cats.push({ name: category.name, count: category.items.length });
+        total += category.items.length;
+      });
+      var matched = [];
+      (data.categories || []).forEach(function (category) {
+        if (BAG_MERGED_CATEGORIES.indexOf(category.name) >= 0) {
+          return;
+        }
+        if (cat && category.name !== cat) {
+          return;
+        }
+        category.items.forEach(function (item) {
+          if (keyword && item.name.toLowerCase().indexOf(keyword) < 0) {
+            return;
+          }
+          matched.push({
+            name: item.name,
+            category: category.name,
+            countText: item.count === null ? '×?' : '×' + store.fmt(item.count)
+          });
+        });
+      });
+      visibleCount = matched.length;
+      rows = matched.slice(0, BAG_RENDER_LIMIT);
+    }
+    this.setData({
+      bagCats: cats,
+      bagTotalCount: total,
+      bagRows: rows,
+      bagCountText: data
+        ? '显示 ' + Math.min(visibleCount, BAG_RENDER_LIMIT) + ' / ' + visibleCount + ' 项'
+        : '',
+      bagMeta: data
+        ? '导入时间 ' + (data.at || '未记录') + ' · ' + cats.length + ' 个分类 · '
+          + store.fmt(total) + ' 种物品' + (data.source ? ' · ' + data.source : '')
+        : ''
+    });
+  },
+
+  onBagCat: function (event) {
+    this.setData({ bagCat: event.currentTarget.dataset.cat || '' });
+    this.refreshBag(this.data.game);
+  },
+
+  onBagSearch: function (event) {
+    this.setData({ bagKeyword: event.detail.value || '' });
+    this.refreshBag(this.data.game);
+  },
+
+  toggleBagPaste: function () {
+    this.setData({ bagPasteVisible: !this.data.bagPasteVisible });
+  },
+
+  onBagPasteInput: function (event) {
+    this.setData({ bagPasteText: event.detail.value || '' });
+  },
+
+  importBagPaste: function () {
+    this.importBagText(this.data.bagPasteText, '粘贴内容');
+  },
+
+  onImportBagFile: function () {
+    var that = this;
+    file.chooseFile(['txt']).then(function (picked) {
+      that.importBagText(picked.content, picked.name);
+    }).catch(function (err) {
+      if (err && err.message === '未选择文件') {
+        return;
+      }
+      wx.showToast({ title: (err && err.message) || '读取失败', icon: 'none' });
+    });
+  },
+
+  /** 导入一段扫描文本（聊天文件或粘贴），成功后自动把货币 / 狗粮并入资源 */
+  importBagText: function (text, source) {
+    var parsed = parseBagScan(text, source);
+    var total = 0;
+    parsed.categories.forEach(function (category) {
+      total += category.items.length;
+    });
+    if (!total) {
+      wx.showToast({ title: '没有解析到物品，请确认是背包扫描结果', icon: 'none' });
+      return;
+    }
+    saveBagScan(this.data.game, parsed);
+    this.setData({ bagCat: '', bagKeyword: '', bagPasteText: '', bagPasteVisible: false });
+    this.refreshBag(this.data.game);
+    var hits = this.applyBagToResource();
+    wx.showModal({
+      title: '已导入背包扫描结果',
+      content: '共 ' + parsed.categories.length + ' 个分类、' + store.fmt(total) + ' 种物品。'
+        + (hits.length
+          ? '已写入资源页：' + hits.join(' · ') + '。'
+          : '未在扫描结果里找到可写入的货币。'),
+      showCancel: false
+    });
+  },
+
+  /** 把「抽卡资源&摩拉」「狗粮经验」里的数值写回资源页 */
+  applyBagToResource: function () {
+    var data = loadBagScan(this.data.game);
+    if (!data) {
+      return [];
+    }
+    var patch = {};
+    var hits = [];
+    (data.categories || []).forEach(function (category) {
+      category.items.forEach(function (item) {
+        var field = BAG_RESOURCE_FIELDS[item.name];
+        if (field && item.count !== null) {
+          patch[field] = item.count;
+          hits.push(item.name + ' ' + store.fmt(item.count));
+        }
+      });
+    });
+    if (hits.length) {
+      store.updateResource(this.data.game, patch);
+      this.load(this.data.game);
+    }
+    return hits;
+  },
+
+  clearBag: function () {
+    var that = this;
+    wx.showModal({
+      title: '清空背包导入',
+      content: '只清除本机保存的扫描结果，不会修改账号资源。确定清空吗？',
+      confirmColor: '#d9534f',
+      success: function (modal) {
+        if (!modal.confirm) {
+          return;
+        }
+        wx.removeStorageSync(bagKey(that.data.game));
+        that.setData({ bagCat: '', bagKeyword: '', bagPasteText: '', bagPasteVisible: false });
+        that.refreshBag(that.data.game);
+        wx.showToast({ title: '已清空', icon: 'none' });
+      }
+    });
   },
 
   onOpenPicker: function () {
