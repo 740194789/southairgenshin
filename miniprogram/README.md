@@ -81,7 +81,7 @@ miniprogram/
 
 ### 格式一致
 
-- **全量备份**：`{app, version: 5, exportedAt, games: { genshin: {resource, wishes}, starrail: {...} }}`，与网页端「设置 → 导出全部数据」一致，可双向导入。
+- **全量备份**：`{app, version: 5, exportedAt, games: { genshin: {resource, wishes}, starrail: {...} }, owned, synced}`，与网页端「设置 → 导出全部数据」一致，可双向导入；`owned` 为手动补充，`synced` 为米游社同步的命座 / 精炼；Cookie 与绑定不进入备份。
 - **单游戏 JSON 备份**：`{app, version: 4, game, exportedAt, resource, wishes}`，记录字段为
   `uid / wishTime / itemName / rarity / itemType / pool / isUp / pityCount / note / captureTriggered`。
 - **录入与导入**：账号资源在「资源」页点「编辑资源」直接修改；抽卡记录在「抽卡」页点「录入五星」手动记录（名称只列五星角色与五星武器 / 光锥），或用「链接导入」读取米游社抽卡记录 / JSON / CSV 直链。统计页的「资源」分组提供全量备份（两个游戏一次导出 / 导入 JSON）与 UIGF / SRGF 互导，抽卡页不再提供文本导入、文件导入与导出按钮。
