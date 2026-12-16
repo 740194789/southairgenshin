@@ -1,0 +1,76 @@
+<view class="page">
+  <view class="sandrone-veil"></view>
+  <view class="subnav">
+    <view class="subnav-back" bindtap="onBack">‹</view>
+    <view class="subnav-title">成就 · {{gameLabel}}</view>
+    <view class="subnav-right"></view>
+  </view>
+
+  <view class="page-head">
+    <view class="page-head-main">
+      <view class="eyebrow">Achievement</view>
+      <view class="page-head-title">成就图鉴</view>
+      <view class="page-head-sub">
+        官方已完成 <text class="strong">{{officialCount >= 0 ? officialCount : '—'}}</text>
+        · 图鉴完成 <text class="strong">{{doneCount}}</text> / {{unitCount}}
+        <block wx:if="{{lastSync}}"> · 同步于 {{lastSync}}</block>
+      </view>
+    </view>
+    <view class="head-actions page-head-actions">
+      <view class="btn btn-outline btn-sm" bindtap="onRefreshCatalog">刷新图鉴</view>
+      <view class="btn btn-primary btn-sm" bindtap="onSync">{{syncing ? '同步中…' : '从米游社同步'}}</view>
+    </view>
+  </view>
+
+  <view class="panel">
+    <input class="link-input ach-search" value="{{keyword}}" bindinput="onKeyword" placeholder="搜索成就名称 / 描述"/>
+    <view class="ach-filters">
+      <view class="ach-pill {{filter === 'all' ? 'active' : ''}}" data-key="all" bindtap="onFilter">全部</view>
+      <view class="ach-pill {{filter === 'undone' ? 'active' : ''}}" data-key="undone" bindtap="onFilter">未完成</view>
+      <view class="ach-pill {{filter === 'done' ? 'active' : ''}}" data-key="done" bindtap="onFilter">已完成</view>
+      <view class="ach-pill {{filter === 'hidden' ? 'active' : ''}}" data-key="hidden" bindtap="onFilter">隐藏</view>
+    </view>
+    <scroll-view scroll-x class="ach-cats">
+      <view class="ach-cat {{category === item.id ? 'active' : ''}}" wx:for="{{categoryTabs}}" wx:key="id"
+            data-id="{{item.id}}" bindtap="onCategory">{{item.name}}<text class="ach-cat-count">{{item.count}}</text></view>
+    </scroll-view>
+  </view>
+
+  <view wx:if="{{loading}}" class="empty">正在加载成就图鉴…</view>
+  <view wx:elif="{{error}}" class="panel">
+    <view class="empty">{{error}}</view>
+    <view class="btn btn-outline login-btn" bindtap="onRefreshCatalog">重试</view>
+  </view>
+
+  <view class="panel" wx:else>
+    <view class="empty" wx:if="{{!items.length}}">当前筛选下没有成就</view>
+    <view class="ach-item {{item.done ? 'done' : ''}}" wx:for="{{items}}" wx:key="id"
+          data-id="{{item.id}}" bindtap="onToggle">
+      <view class="ach-check {{item.done ? 'on' : ''}}">{{item.done ? '✓' : ''}}</view>
+      <view class="ach-main">
+        <view class="ach-title">
+          {{item.title}}
+          <text class="pool-tag" wx:if="{{item.version}}">{{item.version}}</text>
+          <text class="ach-hidden" wx:if="{{item.hidden}}">隐藏</text>
+          <text class="ach-group" wx:if="{{item.group}}">互斥</text>
+        </view>
+        <view class="ach-desc" wx:if="{{item.description}}">{{item.description}}</view>
+        <view class="ach-meta">
+          <text wx:if="{{item.primos}}">原石 ×{{item.primos}}</text>
+        </view>
+      </view>
+      <view class="ach-state">{{item.done ? '已完成' : '未完成'}}</view>
+    </view>
+  </view>
+
+  <view class="panel" wx:if="{{series.length}}">
+    <view class="panel-title">米游社系列进度</view>
+    <view class="series-row" wx:for="{{series}}" wx:key="index">
+      <view class="series-name">{{item.name}}</view>
+      <view class="series-text">{{item.text}}</view>
+    </view>
+  </view>
+
+  <view class="foot-tip">勾选会写入手动完成状态；同组互斥成就只要有一条完成，其余自动按完成计算，统计时一组只算一项。</view>
+  <view class="foot-tip">星铁的互斥分组来自米游社逐条成就接口的 sub_achievements；原神只提供系列进度，100% / 0% 的系列会自动推断勾选。</view>
+</view>

@@ -1015,6 +1015,44 @@ function applyOwnedBackup(game, incoming, mode) {
   wx.setStorageSync('sg_owned_' + game, data);
 }
 
+/** 米游社同步的命座 / 精炼，随全量备份一起导出 */
+function syncedForBackup(game) {
+  var raw = wx.getStorageSync('sg_synced_' + game);
+  return {
+    characters4: (raw && raw.characters4) || {},
+    characters5: (raw && raw.characters5) || {},
+    weapons5: (raw && raw.weapons5) || {}
+  };
+}
+
+function applySyncedBackup(game, incoming, mode) {
+  if (!incoming || typeof incoming !== 'object') {
+    return;
+  }
+  var replace = mode === 'replace';
+  var base = replace
+    ? { characters4: {}, characters5: {}, weapons5: {} }
+    : syncedForBackup(game);
+  var data = { characters4: {}, characters5: {}, weapons5: {} };
+  ['characters4', 'characters5', 'weapons5'].forEach(function (key) {
+    var source = incoming[key] || {};
+    Object.keys(source).forEach(function (name) {
+      var value = Math.max(0, toInt(source[name]));
+      if (value > 0) {
+        data[key][name] = replace ? value : Math.max(toInt(base[key][name]), value);
+      }
+    });
+    if (!replace) {
+      Object.keys(base[key] || {}).forEach(function (name) {
+        if (!data[key][name]) {
+          data[key][name] = toInt(base[key][name]);
+        }
+      });
+    }
+  });
+  wx.setStorageSync('sg_synced_' + game, data);
+}
+
 function exportAllBackup() {
   // 与网页端 /api/backup/export-all 的结构一致：两个游戏一次打包
   var games = {};
@@ -1025,15 +1063,18 @@ function exportAllBackup() {
     };
   });
   var owned = {};
+  var synced = {};
   ['genshin', 'starrail'].forEach(function (game) {
     owned[game] = ownedForBackup(game);
+    synced[game] = syncedForBackup(game);
   });
   var payload = {
     app: 'SouthAir Genshin',
     version: 5,
     exportedAt: nowStr(),
     games: games,
-    owned: owned
+    owned: owned,
+    synced: synced
   };
   // 小程序自带 SHA-256 实现；网页端校验时会跳过非网页端生成的校验值
   payload.checksumApp = 'southair-mini';
@@ -1077,6 +1118,11 @@ function importAllBackup(payload, mode) {
   if (payload.owned && typeof payload.owned === 'object') {
     ['genshin', 'starrail'].forEach(function (game) {
       applyOwnedBackup(game, payload.owned[game], result.mode);
+    });
+  }
+  if (payload.synced && typeof payload.synced === 'object') {
+    ['genshin', 'starrail'].forEach(function (game) {
+      applySyncedBackup(game, payload.synced[game], result.mode);
     });
   }
   return result;

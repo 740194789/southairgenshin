@@ -1,0 +1,84 @@
+.subnav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 52rpx 4rpx 20rpx;
+}
+
+.subnav-back {
+  width: 64rpx;
+  height: 64rpx;
+  line-height: 58rpx;
+  text-align: center;
+  font-size: 48rpx;
+  color: #f6eee2;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.subnav-title {
+  font-size: 30rpx;
+  font-weight: 600;
+  color: #f6eee2;
+}
+
+.subnav-right {
+  width: 64rpx;
+}
+
+.level-pair {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  justify-content: flex-end;
+}
+
+.level-input {
+  width: 110rpx;
+  margin: 0 10rpx;
+  text-align: center;
+  font-size: 26rpx;
+  color: #ecebe7;
+  border-bottom: 1rpx solid rgba(240, 122, 129, 0.32);
+}
+
+.calc-actions {
+  margin-top: 20rpx;
+  margin-bottom: 0;
+}
+
+.mat-row {
+  display: flex;
+  align-items: baseline;
+  padding: 14rpx 0;
+  border-bottom: 1rpx solid rgba(255, 255, 255, 0.06);
+}
+
+.mat-row:last-child {
+  border-bottom: 0;
+}
+
+.mat-name {
+  flex: 1;
+  font-size: 25rpx;
+  color: #c8ccdb;
+}
+
+.mat-count {
+  margin-right: 16rpx;
+  font-size: 24rpx;
+  color: #f6eee2;
+}
+
+.mat-left {
+  font-size: 21rpx;
+  color: #8b90a6;
+}
+
+.mat-left.lack {
+  color: #ffb3b8;
+}
+
+.mat-left.ok {
+  color: #7fd7a1;
+}

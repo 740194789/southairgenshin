@@ -63,6 +63,32 @@ function removeManual(game, category, name) {
   saveOwned(game, data);
 }
 
+/** 米游社同步的命座 / 精炼（sg_synced_<game>），与手动补充互不覆盖 */
+function getSynced(game) {
+  try {
+    var raw = wx.getStorageSync('sg_synced_' + game);
+    return {
+      characters4: (raw && raw.characters4) || {},
+      characters5: (raw && raw.characters5) || {},
+      weapons5: (raw && raw.weapons5) || {}
+    };
+  } catch (e) {
+    return { characters4: {}, characters5: {}, weapons5: {} };
+  }
+}
+
+function removeSynced(game, category, name) {
+  var data = getSynced(game);
+  if (data[category]) {
+    delete data[category][name];
+    try {
+      wx.setStorageSync('sg_synced_' + game, data);
+    } catch (e) {
+      // 存储失败时保持当前会话可用
+    }
+  }
+}
+
 function sectionOf(item) {
   if (Number(item.rarity) === 5 && item.itemType !== '角色') {
     return 'weapons5';
@@ -87,6 +113,7 @@ function buildDefs(game) {
 function build(game) {
   var defs = buildDefs(game);
   var owned = getOwned(game);
+  var synced = getSynced(game);
   var avatarMap = avatars[game] || {};
   var weaponMap = weaponIcons[game] || {};
   var sections = {};
@@ -130,11 +157,28 @@ function build(game) {
       }
     });
 
+    // 米游社同步的命座 / 精炼排在手动补充之后，同名时覆盖展示的等级
+    var syncMap = synced[def.key] || {};
+    Object.keys(syncMap).forEach(function (name) {
+      var rank = Math.floor(Number(syncMap[name]));
+      if (!isFinite(rank) || rank < 0) {
+        return;
+      }
+      var existing = sections[def.key].filter(function (entry) {
+        return entry.name === name;
+      })[0];
+      if (existing) {
+        existing.syncRank = rank;
+      } else {
+        sections[def.key].push({ name: name, count: 0, manual: 0, syncRank: rank });
+      }
+    });
+
     sections[def.key].sort(function (a, b) {
-      var totalA = a.count + a.manual;
-      var totalB = b.count + b.manual;
-      if (totalA !== totalB) {
-        return totalB - totalA;
+      var rankA = a.syncRank !== undefined ? a.syncRank : a.count + a.manual;
+      var rankB = b.syncRank !== undefined ? b.syncRank : b.count + b.manual;
+      if (rankA !== rankB) {
+        return rankB - rankA;
       }
       return a.name.localeCompare(b.name, 'zh-CN');
     });
@@ -142,16 +186,36 @@ function build(game) {
     sections[def.key] = sections[def.key].map(function (entry) {
       var copies = entry.count + entry.manual;
       var iconMap = def.kind === 'character' ? avatarMap : weaponMap;
+      var syncedRank = entry.syncRank !== undefined ? entry.syncRank : null;
+      var rank;
+      var sub;
+      if (syncedRank !== null) {
+        rank = def.kind === 'character'
+          ? Math.min(6, Math.max(0, syncedRank))
+          : Math.min(5, Math.max(1, syncedRank));
+        sub = '米游社同步' + (entry.count ? ' · 抽卡 ' + entry.count
+          + (def.kind === 'character' ? ' 份' : ' 把') : '');
+      } else if (entry.manual > 0) {
+        rank = def.kind === 'character'
+          ? Math.min(6, Math.max(0, copies - 1))
+          : Math.min(5, Math.max(1, copies));
+        sub = '手动补充' + (entry.count ? ' · 抽卡 ' + entry.count
+          + (def.kind === 'character' ? ' 份' : ' 把') : '');
+      } else {
+        rank = def.kind === 'character'
+          ? Math.min(6, Math.max(0, copies - 1))
+          : Math.min(5, Math.max(1, copies));
+        sub = def.kind === 'character' ? '共 ' + copies + ' 份' : '共 ' + copies + ' 把';
+      }
       return {
         name: entry.name,
         initial: entry.name.charAt(0),
         icon: iconMap[entry.name] || '',
         copies: copies,
         manual: entry.manual,
-        badge: def.kind === 'character'
-          ? 'C' + Math.min(6, Math.max(0, copies - 1))
-          : 'R' + Math.min(5, Math.max(1, copies)),
-        sub: def.kind === 'character' ? '共 ' + copies + ' 份' : '共 ' + copies + ' 把'
+        synced: syncedRank !== null,
+        badge: (def.kind === 'character' ? 'C' : 'R') + rank,
+        sub: sub
       };
     });
   });
@@ -170,6 +234,8 @@ module.exports = {
   getOwned: getOwned,
   addManual: addManual,
   removeManual: removeManual,
+  getSynced: getSynced,
+  removeSynced: removeSynced,
   nameOptions: nameOptions,
   build: build
 };

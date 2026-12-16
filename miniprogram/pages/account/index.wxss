@@ -1,0 +1,157 @@
+.pool-tag.inline {
+  margin-left: 12rpx;
+}
+
+.login-btn {
+  width: 100%;
+  margin-top: 20rpx;
+}
+
+.cookie-box {
+  margin-top: 12rpx;
+}
+
+.uid-chips {
+  display: flex;
+  flex-wrap: wrap;
+  margin-bottom: 12rpx;
+}
+
+.uid-chip {
+  position: relative;
+  margin: 0 12rpx 12rpx 0;
+  padding: 12rpx 22rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid rgba(240, 122, 129, 0.24);
+  background: rgba(255, 255, 255, 0.04);
+  color: #c8ccdb;
+  font-size: 24rpx;
+  font-variant-numeric: tabular-nums;
+}
+
+.uid-chip.active {
+  border-color: rgba(240, 122, 129, 0.6);
+  background: rgba(240, 122, 129, 0.16);
+  color: #ffd7d9;
+}
+
+.uid-chip-dot {
+  margin-left: 10rpx;
+  font-size: 18rpx;
+  color: #7fd7a1;
+}
+
+.account-actions {
+  margin-top: 20rpx;
+  margin-bottom: 0;
+}
+
+.metric {
+  padding: 18rpx 0;
+  border-bottom: 1rpx solid rgba(255, 255, 255, 0.06);
+}
+
+.metric:last-of-type {
+  border-bottom: 0;
+}
+
+.metric-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.metric-label {
+  font-size: 26rpx;
+  color: #c8ccdb;
+}
+
+.metric-value {
+  font-size: 28rpx;
+  font-weight: 600;
+  color: #f6eee2;
+}
+
+.metric-note {
+  font-size: 22rpx;
+  color: #8b90a6;
+}
+
+.note-extra {
+  margin-top: 12rpx;
+  font-size: 24rpx;
+  color: #f0c9a0;
+}
+
+.entry-grid {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+
+.entry {
+  width: 48.5%;
+  box-sizing: border-box;
+  margin-bottom: 16rpx;
+  padding: 24rpx 22rpx;
+  border-radius: 18rpx;
+  border: 1rpx solid rgba(240, 122, 129, 0.20);
+  background:
+    radial-gradient(240rpx 120rpx at 100% -20%, rgba(240, 122, 129, 0.14), transparent 70%),
+    rgba(255, 255, 255, 0.03);
+}
+
+.entry:active {
+  opacity: 0.75;
+}
+
+.entry.disabled {
+  opacity: 0.38;
+}
+
+.entry-name {
+  font-size: 28rpx;
+  font-weight: 600;
+  color: #f6eee2;
+}
+
+.entry-sub {
+  margin-top: 6rpx;
+  font-size: 21rpx;
+  color: #8b90a6;
+}
+
+.qr-modal {
+  padding-bottom: 0;
+}
+
+.qr-body {
+  padding: 0 28rpx 24rpx;
+  text-align: center;
+}
+
+.qr-image {
+  width: 420rpx;
+  height: 420rpx;
+  margin: 0 auto;
+  border-radius: 20rpx;
+  background: #fff;
+  padding: 12rpx;
+  box-sizing: border-box;
+}
+
+.qr-tip {
+  margin-top: 16rpx;
+  font-size: 23rpx;
+  color: #8b90a6;
+}
+
+.qr-tip.error {
+  color: #ff8a8a;
+}
+
+.qr-status {
+  margin-top: 10rpx;
+  font-size: 26rpx;
+  color: #f0c9a0;
+}

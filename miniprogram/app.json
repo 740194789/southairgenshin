@@ -3,7 +3,12 @@
     "pages/resource/index",
     "pages/stats/index",
     "pages/wishes/index",
-    "pages/collection/index"
+    "pages/collection/index",
+    "pages/account/index",
+    "pages/achievements/index",
+    "pages/characters/index",
+    "pages/materials/index",
+    "pages/ocr/index"
   ],
   "window": {
     "navigationStyle": "custom",
@@ -41,6 +46,12 @@
         "text": "收藏",
         "iconPath": "assets/tabbar/collection.png",
         "selectedIconPath": "assets/tabbar/collection-active.png"
+      },
+      {
+        "pagePath": "pages/account/index",
+        "text": "账号",
+        "iconPath": "assets/tabbar/account.png",
+        "selectedIconPath": "assets/tabbar/account-active.png"
       }
     ]
   },

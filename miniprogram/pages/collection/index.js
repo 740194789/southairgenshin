@@ -3,6 +3,7 @@ var gameLib = require('../../utils/game');
 var collection = require('../../utils/collection');
 var catalog = require('../../utils/catalog');
 var ai = require('../../utils/ai');
+var miyou = require('../../utils/miyoushe');
 
 /** 收藏分组与角色 / 武器数量，供加载和联网更新后复用 */
 function sectionsOf(game) {
@@ -46,7 +47,9 @@ Page({
     aiText: '',
     aiError: '',
     aiRows: [],
-    aiReady: false
+    aiReady: false,
+    bound: false,
+    syncing: false
   },
 
   onLoad: function () {
@@ -55,6 +58,7 @@ Page({
   },
 
   onShow: function () {
+    this.setData({ bound: !!miyou.currentBinding(this.data.game) });
     this.syncCatalog(app.globalData.game, true);
   },
 
@@ -68,6 +72,7 @@ Page({
     var patch = sectionsOf(game);
     patch.game = game;
     patch.g = g;
+    patch.bound = !!miyou.currentBinding(game);
     patch.manualOpen = false;
     patch.manualCategory = 'characters4';
     patch.manualName = '';
@@ -214,6 +219,42 @@ Page({
         wx.showToast({ title: '已清除', icon: 'none' });
       }
     });
+  },
+
+  /** 从米游社同步：角色命座 + 已装备五星武器 / 光锥精炼 */
+  onSyncMihoyo: function () {
+    var that = this;
+    if (!miyou.currentBinding(this.data.game)) {
+      wx.showModal({
+        title: '还没有绑定米游社',
+        content: '先到「账号」页扫码登录并绑定游戏 UID，再回来同步图鉴。',
+        showCancel: false
+      });
+      return;
+    }
+    if (this.data.syncing) {
+      return;
+    }
+    this.setData({ syncing: true });
+    miyou.syncCollection(this.data.game).then(function (result) {
+      that.setData({ syncing: false });
+      that.load(that.data.game);
+      wx.showToast({
+        title: '已同步角色 ' + result.characters + ' 名、五星 ' + result.weapons + ' 把',
+        icon: 'none'
+      });
+    }, function (err) {
+      that.setData({ syncing: false });
+      wx.showToast({ title: (err && err.message) || '同步失败', icon: 'none' });
+    });
+  },
+
+  removeSynced: function (event) {
+    var section = event.currentTarget.dataset.section;
+    var name = event.currentTarget.dataset.name;
+    collection.removeSynced(this.data.game, section, name);
+    this.load(this.data.game);
+    wx.showToast({ title: '已清除米游社记录', icon: 'none' });
   },
 
   noop: function () {

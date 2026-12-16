@@ -1,0 +1,68 @@
+<view class="page">
+  <view class="sandrone-veil"></view>
+  <view class="subnav">
+    <view class="subnav-back" bindtap="onBack">‹</view>
+    <view class="subnav-title">截图识图 · {{gameLabel}}</view>
+    <view class="subnav-right"></view>
+  </view>
+
+  <view class="page-head">
+    <view class="page-head-main">
+      <view class="eyebrow">OCR</view>
+      <view class="page-head-title">截图识图</view>
+      <view class="page-head-sub">识别在云端用腾讯云 OCR 完成，图片不上传到第三方存储</view>
+    </view>
+  </view>
+
+  <view class="panel">
+    <view class="panel-title">识别模式</view>
+    <view class="ach-tabs">
+      <view class="ach-tab {{mode === 'wishes' ? 'active' : ''}}" data-mode="wishes" bindtap="onMode">抽卡截图</view>
+      <view class="ach-tab {{mode === 'items' ? 'active' : ''}}" data-mode="items" bindtap="onMode">背包截图</view>
+    </view>
+    <view class="text-tip">
+      {{mode === 'wishes' ? '适合米游社 / 游戏内抽卡记录截图：识别「名称 + 时间」，导入时统一选择一个卡池。' : '适合背包列表截图：识别「名称 ×数量」，追加到「资源 → 背包库存」。'}}
+    </view>
+    <view class="btn btn-primary login-btn" bindtap="pickImage">{{recognizing ? '识别中…' : '选择图片识别'}}</view>
+    <view class="ocr-error" wx:if="{{error}}">{{error}}</view>
+  </view>
+
+  <block wx:if="{{mode === 'wishes' && wishRows.length}}">
+    <view class="panel">
+      <view class="panel-title">卡池<text class="pool-tag inline">导入时统一使用</text></view>
+      <view class="ach-tabs">
+        <view class="ach-tab {{pool === item ? 'active' : ''}}" wx:for="{{pools}}" wx:key="*this"
+              data-pool="{{item}}" bindtap="onPool">{{item}}</view>
+      </view>
+      <view class="btn btn-primary login-btn" bindtap="importWishes">{{importing ? '导入中…' : '导入 ' + wishRows.length + ' 条抽卡记录'}}</view>
+    </view>
+    <view class="panel">
+      <view class="panel-title">识别结果</view>
+      <view class="ocr-row" wx:for="{{wishRows}}" wx:key="index">
+        <text class="ocr-name">{{item.itemName}}</text>
+        <text class="ocr-time">{{item.wishTime}}</text>
+      </view>
+    </view>
+  </block>
+
+  <block wx:if="{{mode === 'items' && itemRows.length}}">
+    <view class="panel">
+      <view class="panel-title">识别到的物品<text class="pool-tag inline">{{itemRows.length}}</text></view>
+      <view class="ocr-row" wx:for="{{itemRows}}" wx:key="index">
+        <text class="ocr-name">{{item.name}}</text>
+        <text class="ocr-time">×{{item.count}}</text>
+      </view>
+      <view class="btn btn-primary login-btn" bindtap="importItems">写入背包库存</view>
+    </view>
+  </block>
+
+  <view class="panel" wx:if="{{text}}">
+    <view class="panel-title">识别原文</view>
+    <scroll-view scroll-y class="ocr-text">
+      <text>{{text}}</text>
+    </scroll-view>
+  </view>
+
+  <view class="foot-tip">识别依赖云函数 miyoushe 的环境变量 TENCENT_SECRET_ID / TENCENT_SECRET_KEY（腾讯云 OCR 密钥）；没有配置时会给出提示。</view>
+  <view class="foot-tip">抽卡截图按名称推断星级与类型，命中五星名单按五星处理；导入前请确认卡池，避免统计偏差。</view>
+</view>

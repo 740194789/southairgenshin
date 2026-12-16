@@ -1,0 +1,10 @@
+{
+  "name": "miyoushe",
+  "version": "1.0.0",
+  "description": "米游社登录 / 便笺 / 签到 / 成就 / 角色 / 图鉴代理 / 截图 OCR",
+  "main": "index.js",
+  "dependencies": {
+    "qrcode": "^1.5.3"
+  },
+  "private": true
+}

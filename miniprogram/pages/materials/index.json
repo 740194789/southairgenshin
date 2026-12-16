@@ -1,0 +1,5 @@
+{
+  "usingComponents": {
+    "name-picker": "/components/name-picker/index"
+  }
+}

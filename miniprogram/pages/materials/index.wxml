@@ -1,0 +1,100 @@
+<view class="page">
+  <view class="sandrone-veil"></view>
+  <view class="subnav">
+    <view class="subnav-back" bindtap="onBack">‹</view>
+    <view class="subnav-title">材料与树脂 · 原神</view>
+    <view class="subnav-right"></view>
+  </view>
+
+  <view class="page-head">
+    <view class="page-head-main">
+      <view class="eyebrow">Materials</view>
+      <view class="page-head-title">材料与树脂计算</view>
+      <view class="page-head-sub">材料来自在线图鉴（Yatta，经云函数代理），树脂按常用掉落估算</view>
+    </view>
+  </view>
+
+  <view class="panel">
+    <view class="panel-title">养成目标</view>
+    <view class="form-row" bindtap="openAvatarPicker">
+      <text class="form-label">角色</text>
+      <text class="form-control {{avatarName ? '' : 'muted'}}">{{avatarName || '点击选择角色'}} ›</text>
+    </view>
+    <view class="form-row">
+      <text class="form-label">当前等级</text>
+      <input class="form-input" type="number" value="{{from}}" data-key="from" bindinput="onInput"/>
+    </view>
+    <view class="form-row">
+      <text class="form-label">目标等级</text>
+      <input class="form-input" type="number" value="{{to}}" data-key="to" bindinput="onInput"/>
+    </view>
+    <view class="form-row">
+      <text class="form-label">天赋目标等级</text>
+      <input class="form-input" type="number" value="{{talentTo}}" data-key="talentTo" bindinput="onInput"/>
+    </view>
+    <view class="form-row" bindtap="openWeaponPicker">
+      <text class="form-label">武器（可选）</text>
+      <text class="form-control {{weaponName ? '' : 'muted'}}">{{weaponName || '点击选择武器'}} ›</text>
+    </view>
+    <view class="form-row" wx:if="{{weaponName}}">
+      <text class="form-label">武器等级</text>
+      <view class="level-pair">
+        <input class="level-input" type="number" value="{{wFrom}}" data-key="wFrom" bindinput="onInput"/>
+        <text class="muted">→</text>
+        <input class="level-input" type="number" value="{{wTo}}" data-key="wTo" bindinput="onInput"/>
+      </view>
+    </view>
+    <view class="toolbar calc-actions">
+      <view class="btn btn-primary" bindtap="compute">{{computing ? '计算中…' : '开始计算'}}</view>
+      <view class="btn btn-text" wx:if="{{weaponName}}" bindtap="clearWeapon">清除武器</view>
+    </view>
+    <view class="text-tip" wx:if="{{bagHint}}">已读取「资源 → 背包库存」的扫描结果，材料合计会扣除背包已有数量。</view>
+  </view>
+
+  <block wx:if="{{result}}">
+    <view class="stat-grid">
+      <view class="stat-card">
+        <view class="stat-label">总摩拉</view>
+        <view class="stat-value">{{result.mora}}</view>
+      </view>
+      <view class="stat-card">
+        <view class="stat-label">预计树脂</view>
+        <view class="stat-value">{{result.resin}}</view>
+        <view class="stat-extra">自然回复约 {{result.days}} 天</view>
+      </view>
+      <view class="stat-card">
+        <view class="stat-label">角色经验</view>
+        <view class="stat-value">{{result.charExp}}</view>
+      </view>
+      <view class="stat-card">
+        <view class="stat-label">武器经验</view>
+        <view class="stat-value">{{result.weaponExp}}</view>
+      </view>
+    </view>
+
+    <view class="panel" wx:for="{{result.sections}}" wx:key="title">
+      <view class="panel-title">{{item.title}}</view>
+      <view class="panel-desc" wx:if="{{item.extra}}">{{item.extra}}</view>
+      <view class="empty" wx:if="{{!item.rows.length}}">没有材料需求</view>
+      <view class="mat-row" wx:for="{{item.rows}}" wx:for-item="row" wx:key="id">
+        <text class="mat-name">{{row.name}}</text>
+        <text class="mat-count">×{{row.count}}</text>
+        <text class="mat-left {{row.left > 0 ? 'lack' : 'ok'}}">
+          {{row.left > 0 ? '还差 ' + row.left : '已足够'}}
+        </text>
+      </view>
+    </view>
+  </block>
+
+  <view class="panel" wx:elif="{{loadingList}}">
+    <view class="empty">正在加载在线图鉴…</view>
+  </view>
+  <view class="panel" wx:elif="{{listError}}">
+    <view class="empty">{{listError}}</view>
+  </view>
+
+  <view class="foot-tip">树脂估算：首领 40/次、天赋 / 武器本 20/次、周本 30/次、地脉 20/次；均为常用掉落均值，仅供规划参考。</view>
+</view>
+
+<name-picker visible="{{pickerVisible}}" game="genshin" current="" names="{{pickerNames}}"
+             show-tabs="{{false}}" bind:select="onPick" bind:close="closePicker" />

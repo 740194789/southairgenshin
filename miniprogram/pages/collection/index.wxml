@@ -17,6 +17,7 @@
     </view>
     <view class="head-actions page-head-actions">
       <view class="btn btn-outline btn-sm" bindtap="onRefreshCatalog">{{catalogUpdating ? '更新中…' : '刷新图鉴'}}</view>
+      <view wx:if="{{bound}}" class="btn btn-outline btn-sm" bindtap="onSyncMihoyo">{{syncing ? '同步中…' : '米游社同步'}}</view>
       <view class="btn btn-outline btn-sm" bindtap="openAiEntry">AI 录入</view>
       <view class="btn btn-primary btn-sm" bindtap="openManual">补充已有</view>
     </view>
@@ -59,13 +60,14 @@
             <text>{{item.sub}}</text>
           </view>
           <view class="coll-remove" wx:if="{{item.manual}}" data-section="{{section.key}}" data-name="{{item.name}}" bindlongpress="removeManual">手动 +{{item.manual}}</view>
+          <view class="coll-synced" wx:if="{{item.synced}}" data-section="{{section.key}}" data-name="{{item.name}}" bindlongpress="removeSynced">米游社 {{item.badge}}</view>
         </view>
       </view>
       <view class="empty" wx:else>还没有{{section.title}}</view>
     </view>
   </block>
 
-  <view class="foot-tip">手动补充保存在本机缓存，已随全量备份一起导出 / 导入；长按「手动 +N」才会清除，导入新的抽卡记录后会自动更新命座与精炼。</view>
+  <view class="foot-tip">手动补充与米游社同步记录保存在本机缓存，已随全量备份一起导出 / 导入；长按「手动 +N」「米游社 C/R」才会清除，导入新的抽卡记录后会自动更新命座与精炼。</view>
   <view class="foot-tip">图鉴数据：{{catalogUpdatedAt || '内置'}} · 打开收藏页时超过 24 小时自动联网更新角色与五星武器 / 光锥图标，离线时使用内置与上次缓存。</view>
 </view>
 

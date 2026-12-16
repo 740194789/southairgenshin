@@ -181,6 +181,17 @@
   line-height: 1.6;
 }
 
+.coll-synced {
+  margin-top: 10rpx;
+  padding: 4rpx 16rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid rgba(255, 207, 92, 0.32);
+  background: rgba(255, 207, 92, 0.10);
+  color: #ffcf5c;
+  font-size: 18rpx;
+  line-height: 1.6;
+}
+
 .foot-tip {
   margin: 6rpx 4rpx 24rpx;
   font-size: 20rpx;

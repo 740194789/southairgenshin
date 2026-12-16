@@ -1,0 +1,125 @@
+<view class="page">
+  <view class="sandrone-veil"></view>
+  <view class="subnav">
+    <view class="subnav-back" bindtap="onBack">‹</view>
+    <view class="subnav-title">角色面板 · 原神</view>
+    <view class="subnav-right"></view>
+  </view>
+
+  <view class="page-head">
+    <view class="page-head-main">
+      <view class="eyebrow">Characters</view>
+      <view class="page-head-title">角色面板</view>
+      <view class="page-head-sub">已拥有 <text class="strong">{{list.length}}</text> 名角色 · 点击查看属性、武器与圣遗物评分</view>
+    </view>
+    <view class="head-actions page-head-actions">
+      <view class="btn btn-outline btn-sm" bindtap="onRefresh">刷新</view>
+    </view>
+  </view>
+
+  <view wx:if="{{!bound}}" class="panel">
+    <view class="empty">还没有绑定原神米游社账号</view>
+    <view class="btn btn-primary login-btn" bindtap="onBack">去账号页绑定</view>
+  </view>
+  <view wx:elif="{{loading}}" class="empty">正在读取角色列表…</view>
+  <view wx:elif="{{error}}" class="panel">
+    <view class="empty">{{error}}</view>
+    <view class="btn btn-outline login-btn" bindtap="onRefresh">重试</view>
+  </view>
+  <view wx:else class="panel">
+    <view class="empty" wx:if="{{!list.length}}">米游社没有返回角色数据</view>
+    <view class="char-grid">
+      <view class="char-card rarity-{{item.rarity}}" wx:for="{{list}}" wx:key="id"
+            data-id="{{item.id}}" bindtap="onPick">
+        <view class="char-icon">
+          <text>{{item.initial}}</text>
+          <image wx:if="{{item.icon}}" src="{{item.icon}}" mode="aspectFill"/>
+        </view>
+        <view class="char-name">{{item.name}}</view>
+        <view class="char-meta">
+          <text class="char-cons">C{{item.constellation}}</text>
+          <text>Lv.{{item.level}}</text>
+        </view>
+      </view>
+    </view>
+  </view>
+
+  <view class="foot-tip">角色列表与详情来自米游社战绩接口，5 分钟内缓存；圣遗物评分按双爆为主、攻击 / 生命 / 防御 / 精通词条加权，仅供参考。</view>
+</view>
+
+<!-- 角色详情 -->
+<view wx:if="{{picked}}" class="mask">
+  <view class="detail-sheet" catchtap="noop">
+    <view class="modal-head">
+      <text class="modal-title">{{picked.name}} · 角色面板</text>
+      <view class="modal-close" bindtap="closeDetail">×</view>
+    </view>
+    <scroll-view scroll-y class="detail-body">
+      <view wx:if="{{detailLoading}}" class="empty">正在读取角色详情…</view>
+      <block wx:elif="{{detail}}">
+        <view class="detail-hero">
+          <view class="detail-avatar">
+            <text>{{picked.initial}}</text>
+            <image wx:if="{{picked.icon}}" src="{{picked.icon}}" mode="aspectFill"/>
+          </view>
+          <view class="detail-hero-main">
+            <view class="detail-hero-name">{{picked.name}}</view>
+            <view class="detail-hero-sub">Lv.{{detail.level}} · 命座 {{detail.constellation}} · 好感 {{detail.fetter}}</view>
+          </view>
+        </view>
+
+        <view class="stat-grid">
+          <view class="stat-card" wx:for="{{detail.stats}}" wx:key="label">
+            <view class="stat-label">{{item.label}}</view>
+            <view class="stat-value">{{item.value}}</view>
+          </view>
+        </view>
+
+        <view class="panel" wx:if="{{detail.weapon}}">
+          <view class="panel-title">武器</view>
+          <view class="weapon-name">{{detail.weapon.name}}<text class="pool-tag inline">R{{detail.weapon.affix}}</text></view>
+          <view class="weapon-meta">Lv.{{detail.weapon.level}}</view>
+          <view class="weapon-stats">
+            <text wx:for="{{detail.weapon.stats}}" wx:key="*this">{{item}}</text>
+          </view>
+        </view>
+
+        <view class="panel">
+          <view class="panel-title">已装备圣遗物<text class="pool-tag inline">{{detail.artifacts.length}}</text></view>
+          <view class="score-tabs">
+            <view class="score-tab {{scoreMode === 'atk' ? 'active' : ''}}" data-mode="atk" bindtap="onScoreMode">攻击</view>
+            <view class="score-tab {{scoreMode === 'hp' ? 'active' : ''}}" data-mode="hp" bindtap="onScoreMode">生命</view>
+            <view class="score-tab {{scoreMode === 'def' ? 'active' : ''}}" data-mode="def" bindtap="onScoreMode">防御</view>
+            <view class="score-tab {{scoreMode === 'em' ? 'active' : ''}}" data-mode="em" bindtap="onScoreMode">精通</view>
+          </view>
+          <view class="empty" wx:if="{{!detail.artifacts.length}}">该角色没有可展示的圣遗物，或接口未返回</view>
+          <view class="artifact" wx:for="{{detail.artifacts}}" wx:key="name">
+            <view class="artifact-head">
+              <text class="artifact-name">{{item.name}}</text>
+              <text class="artifact-set">{{item.set}}</text>
+            </view>
+            <view class="artifact-main">{{item.slot}} · {{item.main}}</view>
+            <view class="artifact-subs">
+              <text wx:for="{{item.subs}}" wx:for-item="sub" wx:key="*this">{{sub}}</text>
+            </view>
+            <view class="artifact-foot">
+              <text>Lv.{{item.level}}</text>
+              <text class="artifact-score">{{scoreModeLabel}} {{item.score}}</text>
+            </view>
+          </view>
+          <view class="artifact-total" wx:if="{{detail.artifacts.length}}">
+            {{detail.artifacts.length}} 件合计 · 评分 <text class="strong">{{detail.artifactTotal}}</text>
+          </view>
+        </view>
+
+        <view class="panel" wx:if="{{detail.skills.length}}">
+          <view class="panel-title">天赋</view>
+          <view class="list-row" wx:for="{{detail.skills}}" wx:key="name">
+            <text class="form-label">{{item.name}}</text>
+            <text class="form-control">Lv.{{item.level}}</text>
+          </view>
+        </view>
+      </block>
+    </scroll-view>
+  </view>
+</view>

@@ -1,0 +1,153 @@
+<view class="page">
+  <image class="sandrone-bg" src="/assets/sandrone/resource.jpg" mode="aspectFill"/>
+  <view class="sandrone-veil"></view>
+  <view class="topbar" style="padding-top: {{statusBarHeight + 36}}px">
+    <view class="brand">
+      <image class="brand-mark" src="/assets/sandrone/portrait.png" mode="aspectFill"/>
+      <view class="brand-name">南空提瓦特小助手</view>
+    </view>
+    <game-switch game="{{game}}" bind:change="onSwitchGame" />
+  </view>
+
+  <view class="page-head">
+    <view class="page-head-main">
+      <view class="eyebrow">Miyoushe</view>
+      <view class="page-head-title">账号与米游社</view>
+      <view class="page-head-sub">扫码登录后可在小程序里看便笺、签到、同步成就与角色面板</view>
+    </view>
+  </view>
+
+  <!-- 未绑定：登录 -->
+  <view class="panel" wx:if="{{!bound}}">
+    <view class="panel-title">登录米游社</view>
+    <view class="panel-desc">推荐「扫码登录」：在米游社 App 里扫一扫，会自动写入完整 Cookie（含 stoken），风控更宽松。</view>
+    <view class="btn btn-primary login-btn" bindtap="onQrLogin">{{qrLoading ? '正在生成二维码…' : '扫码登录'}}</view>
+    <view class="btn btn-text login-btn" bindtap="toggleCookieMode">{{cookieMode ? '收起手动 Cookie' : '或手动粘贴 Cookie'}}</view>
+
+    <view wx:if="{{cookieMode}}" class="cookie-box">
+      <view class="text-tip">手机获取 Cookie：用电脑浏览器登录米游社 → F12 → Network → 复制任意请求的 Cookie 整段。只需要在可信设备上操作。</view>
+      <textarea class="text-area" value="{{cookieText}}" bindinput="onCookieInput" maxlength="-1"
+                placeholder="ltuid_v2=...; ltoken_v2=...; cookie_token_v2=..."/>
+      <input class="link-input" value="{{uidInput}}" bindinput="onUidInput" type="number"
+             placeholder="要绑定的游戏 UID（9–10 位）"/>
+      <view class="btn btn-primary login-btn" bindtap="onCookieBind">验证并绑定</view>
+    </view>
+  </view>
+
+  <!-- 已绑定 -->
+  <block wx:if="{{bound}}">
+    <view class="panel">
+      <view class="panel-title">当前绑定<text class="pool-tag inline">{{g.switchLabel}}</text></view>
+      <view class="uid-chips" wx:if="{{bindings.length > 1}}">
+        <view class="uid-chip {{item.current ? 'active' : ''}}" wx:for="{{bindings}}" wx:key="uid"
+              data-uid="{{item.uid}}" bindtap="onSwitchUid">
+          {{item.uid}}<text class="uid-chip-dot" wx:if="{{item.checkedInToday}}">已签</text>
+        </view>
+      </view>
+      <view class="list-row">
+        <text class="form-label">游戏 UID</text>
+        <text class="form-control mono">{{binding.uid}}</text>
+      </view>
+      <view class="list-row">
+        <text class="form-label">区服</text>
+        <text class="form-control mono">{{binding.server}}</text>
+      </view>
+      <view class="list-row" wx:if="{{binding.accountMask}}">
+        <text class="form-label">米游社账号</text>
+        <text class="form-control mono">{{binding.accountMask}}</text>
+      </view>
+      <view class="list-row">
+        <text class="form-label">打开小程序自动签到</text>
+        <switch class="switch" checked="{{autoSign}}" color="#f07a81" bindchange="onAutoSignChange"/>
+      </view>
+      <view class="toolbar account-actions">
+        <view class="btn btn-outline btn-sm" bindtap="onQrLogin">重新扫码登录</view>
+        <view class="btn btn-outline btn-sm" bindtap="toggleCookieMode">更新 Cookie</view>
+        <view class="btn btn-danger btn-sm" bindtap="onUnbind">解绑</view>
+      </view>
+      <view wx:if="{{cookieMode}}" class="cookie-box">
+        <textarea class="text-area" value="{{cookieText}}" bindinput="onCookieInput" maxlength="-1"
+                  placeholder="粘贴新的米游社 Cookie"/>
+        <input class="link-input" value="{{uidInput}}" bindinput="onUidInput" type="number"
+               placeholder="游戏 UID（与上方一致）"/>
+        <view class="btn btn-primary login-btn" bindtap="onCookieBind">验证并保存</view>
+      </view>
+    </view>
+
+    <view class="panel">
+      <view class="panel-title">实时便笺<text class="pool-tag inline" wx:if="{{note && note.widget}}">免验证通道</text></view>
+      <view wx:if="{{!note && noteLoading}}" class="empty">正在读取便笺…</view>
+      <block wx:if="{{note}}">
+        <view class="metric" wx:for="{{note.metrics}}" wx:key="key">
+          <view class="metric-head">
+            <text class="metric-label">{{item.label}}</text>
+            <text class="metric-value mono">{{item.value}}</text>
+          </view>
+          <view class="pity-bar">
+            <view class="pity-bar-fill" style="width: {{item.percent}}%"></view>
+          </view>
+          <view class="metric-note">{{item.note}}</view>
+        </view>
+        <view class="note-extra" wx:if="{{note.extraText}}">{{note.extraText}}</view>
+      </block>
+      <view wx:if="{{!note && !noteLoading}}" class="empty">还没有便笺数据</view>
+      <view class="toolbar account-actions">
+        <view class="btn btn-outline btn-sm" bindtap="onRefreshNote">{{noteLoading ? '刷新中…' : '刷新便笺'}}</view>
+        <view class="btn btn-primary btn-sm" bindtap="onCheckIn">{{checking ? '签到中…' : (binding.checkedInToday ? '今天已签到' : '立即签到')}}</view>
+      </view>
+      <view class="text-tip" wx:if="{{binding.lastCheckInMessage}}">上次签到：{{binding.lastCheckInMessage}}（{{binding.lastCheckInDate}}）</view>
+    </view>
+  </block>
+
+  <!-- 功能入口 -->
+  <view class="panel">
+    <view class="panel-title">电脑端功能</view>
+    <view class="entry-grid">
+      <view class="entry {{bound ? '' : 'disabled'}}" bindtap="goAchievements">
+        <view class="entry-name">成就</view>
+        <view class="entry-sub">同步 + 互斥分组</view>
+      </view>
+      <view class="entry {{bound && game === 'genshin' ? '' : 'disabled'}}" bindtap="goCharacters">
+        <view class="entry-name">角色面板</view>
+        <view class="entry-sub">{{game === 'genshin' ? '属性 / 武器 / 圣遗物' : '仅原神'}}</view>
+      </view>
+      <view class="entry {{bound && game === 'genshin' ? '' : 'disabled'}}" bindtap="goMaterials">
+        <view class="entry-name">材料与树脂</view>
+        <view class="entry-sub">{{game === 'genshin' ? '养成成本估算' : '仅原神'}}</view>
+      </view>
+      <view class="entry {{bound ? '' : 'disabled'}}" bindtap="goCollection">
+        <view class="entry-name">图鉴同步</view>
+        <view class="entry-sub">命座 / 精炼</view>
+      </view>
+      <view class="entry" bindtap="goOcr">
+        <view class="entry-name">截图识图</view>
+        <view class="entry-sub">抽卡 / 背包截图</view>
+      </view>
+    </view>
+  </view>
+
+  <view class="foot-tip">Cookie 只保存在这台手机的小程序缓存里，每次调用云函数时随请求传入；云函数不落库、不打印。清理微信缓存或卸载小程序会丢失绑定，需要重新扫码。</view>
+  <view class="foot-tip">没有绑定也可以继续使用资源、统计、抽卡与收藏页；米游社同步是可选能力。</view>
+</view>
+
+<!-- 扫码登录 -->
+<view wx:if="{{qrVisible}}" class="mask">
+  <view class="modal qr-modal" catchtap="noop">
+    <view class="modal-head">
+      <text class="modal-title">扫码登录米游社</text>
+      <view class="modal-close" bindtap="closeQr">×</view>
+    </view>
+    <view class="qr-body">
+      <view wx:if="{{qrLoading}}" class="empty">正在向米游社申请二维码…</view>
+      <image wx:elif="{{qrImage}}" class="qr-image" src="{{qrImage}}" mode="aspectFit"/>
+      <view wx:else class="empty">二维码生成失败，请关闭后改用手动 Cookie</view>
+      <view class="qr-tip">用米游社 App 扫描二维码并在手机上确认登录</view>
+      <view class="qr-status">{{qrStatus === 'Scanned' ? '已扫码，等待确认…' : (qrStatus === 'Confirmed' ? '已确认' : (qrStatus === 'Expired' ? '二维码已失效' : '等待扫码…'))}}</view>
+      <view wx:if="{{qrMessage}}" class="qr-tip error">{{qrMessage}}</view>
+    </view>
+    <view class="modal-foot">
+      <view class="btn btn-outline" bindtap="onQrLogin">刷新二维码</view>
+      <view class="btn btn-text" bindtap="closeQr">关闭</view>
+    </view>
+  </view>
+</view>
