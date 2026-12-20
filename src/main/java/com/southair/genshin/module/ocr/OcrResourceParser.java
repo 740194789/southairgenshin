@@ -57,9 +57,9 @@ public class OcrResourceParser {
         if (values.isEmpty() && (text != null) && !text.trim().isEmpty()) {
             fillByLineText(text, values);
         }
-        // 背包底栏只有原石 / 摩拉图标和数字，没有文字标签；按最靠下的两个数字兜底
+        // 背包底栏只有原石 / 摩拉图标和数字，没有文字标签；按最靠下的数字兜底
         if (!values.containsKey("primogems") || !values.containsKey("mora")) {
-            fillBottomBar(lines, values, imageWidth, imageHeight);
+            fillBottomBar(text, lines, values, imageWidth, imageHeight);
         }
         result.setValues(values);
         List<String> missing = new ArrayList<>();
@@ -177,43 +177,60 @@ public class OcrResourceParser {
 
     /**
      * 原神背包底栏固定为「原石 数量」「摩拉 数量」，但 OCR 通常只能读到数字。
-     * 取整张图中最靠下的两个纯数字，按 x 坐标从左到右映射为原石、摩拉。
+     * 取整张图中最靠下的一行数字，按 x 坐标从左到右映射为原石、摩拉。
+     *
+     * <p>只读到一个数字时，仅在该截图确实是背包页（标题含贵重道具 / 养成道具 / 圣遗物 /
+     * 背包）且数字位置明显偏左 / 偏右时按单侧填入，避免把日志里的数字当成资源。</p>
      */
-    private void fillBottomBar(List<Line> lines, Map<String, Long> values, int imageWidth,
+    private void fillBottomBar(String text, List<Line> lines, Map<String, Long> values, int imageWidth,
                                int imageHeight) {
-        List<Word> bottom = findBottomNumbers(lines, imageWidth, imageHeight);
-        if (bottom.size() < 2) {
+        List<Word> bottom = bottomRow(lines, imageWidth, imageHeight);
+        if (bottom.isEmpty()) {
             return;
         }
-        Long left = numberValue(bottom.get(0).text);
-        Long right = numberValue(bottom.get(1).text);
-        if (left != null && !values.containsKey("primogems")) {
-            values.put("primogems", left);
+        if (bottom.size() >= 2) {
+            Long left = numberValue(bottom.get(0).text);
+            Long right = numberValue(bottom.get(1).text);
+            if (left != null && !values.containsKey("primogems")) {
+                values.put("primogems", left);
+            }
+            if (right != null && !values.containsKey("mora")) {
+                values.put("mora", right);
+            }
+            return;
         }
-        if (right != null && !values.containsKey("mora")) {
-            values.put("mora", right);
+        String compact = text == null ? "" : text.replaceAll("\\s+", "");
+        boolean bagPage = compact.contains("贵重道具") || compact.contains("养成道具")
+                || compact.contains("圣遗物") || compact.contains("背包");
+        if (!bagPage) {
+            return;
+        }
+        Word only = bottom.get(0);
+        Long value = numberValue(only.text);
+        if (value == null) {
+            return;
+        }
+        int centerX = only.centerX();
+        if (centerX <= imageWidth * 0.145 && !values.containsKey("primogems")) {
+            values.put("primogems", value);
+        } else if (centerX >= imageWidth * 0.165 && !values.containsKey("mora")) {
+            values.put("mora", value);
         }
     }
 
     /**
-     * 底栏两个数字在原图中的位置（按 x 从左到右），依次为原石、摩拉。
-     *
-     * @return 两个 {left, top, width, height}；识别不到底栏时返回 null
+     * 底栏这一行识别到的全部数字框（1~3 个，按 x 排序），供调用方按位置分别重新裁剪识别。
+     * 只识别出一个数字时也要返回，否则另一侧的数字会连带丢掉。
      */
-    public int[][] bottomNumberBoxes(String tsv, int imageWidth, int imageHeight) {
-        List<Word> bottom = findBottomNumbers(parseLines(tsv), imageWidth, imageHeight);
-        if (bottom.size() < 2) {
-            return null;
-        }
-        int[][] boxes = new int[2][];
-        for (int i = 0; i < 2; i++) {
-            Word word = bottom.get(i);
-            boxes[i] = new int[]{word.left, word.top, word.width, word.height};
+    public List<int[]> bottomNumberCandidates(String tsv, int imageWidth, int imageHeight) {
+        List<int[]> boxes = new ArrayList<>();
+        for (Word word : bottomRow(parseLines(tsv), imageWidth, imageHeight)) {
+            boxes.add(new int[]{word.left, word.top, word.width, word.height});
         }
         return boxes;
     }
 
-    private List<Word> findBottomNumbers(List<Line> lines, int imageWidth, int imageHeight) {
+    private List<Word> bottomRow(List<Line> lines, int imageWidth, int imageHeight) {
         List<Word> candidates = new ArrayList<>();
         int maxRight = 0;
         for (Line line : lines) {
@@ -225,11 +242,15 @@ public class OcrResourceParser {
                 if (!isBottomNumberToken(text) || numberValue(text) == null) {
                     continue;
                 }
+                // 底栏数字字号明显大于日志 / 说明文字，过矮的词不参与配对
+                if (imageHeight > 0 && word.height < imageHeight * 0.010) {
+                    continue;
+                }
                 candidates.add(word);
             }
         }
         int width = imageWidth > 0 ? imageWidth : maxRight;
-        if (width <= 0 || candidates.size() < 2) {
+        if (width <= 0 || candidates.isEmpty()) {
             return new ArrayList<>();
         }
         // 原石 / 摩拉固定在左下角；右下角的 UID 不能参与配对，
@@ -240,7 +261,7 @@ public class OcrResourceParser {
                 leftHalf.add(word);
             }
         }
-        if (leftHalf.size() < 2) {
+        if (leftHalf.isEmpty()) {
             return new ArrayList<>();
         }
         // 按 top 聚成行：同一行的图标数字 top 基本一致
@@ -256,28 +277,49 @@ public class OcrResourceParser {
             }
             row.add(word);
         }
-        // 底栏在画面最底部（约占高度 93%），而日志 / 帮助文字可能更靠上，因此行必须足够低；
-        // 同一行的两个资源数字中间隔着图标与间距，过近的（如「1」「5」）是普通文本，不是资源
-        List<Word> bottom = null;
-        for (int i = rows.size() - 1; i >= 0 && bottom == null; i--) {
+        // 底栏在画面最底部（约占高度 93%），而日志 / 帮助文字可能更靠上，因此行必须足够低
+        for (int i = rows.size() - 1; i >= 0; i--) {
             List<Word> row = rows.get(i);
-            if (row.size() < 2) {
-                continue;
-            }
             if (imageHeight > 0 && row.get(0).top < imageHeight * 0.88) {
                 continue;
             }
             row.sort((a, b) -> Integer.compare(a.left, b.left));
-            Word first = row.get(0);
-            Word second = row.get(1);
-            if (second.left - first.right() < width * 0.02) {
+            List<Word> merged = mergeTornNumbers(row, width);
+            if (merged.isEmpty()) {
                 continue;
             }
-            bottom = new ArrayList<>();
-            bottom.add(first);
-            bottom.add(second);
+            if (merged.size() == 1) {
+                return merged;
+            }
+            // 同一行的两个资源数字中间隔着图标与间距，过近的（如「1」「5」）是普通文本，不是资源
+            if (merged.get(1).left - merged.get(0).right() < width * 0.02) {
+                continue;
+            }
+            List<Word> bottom = new ArrayList<>();
+            bottom.add(merged.get(0));
+            bottom.add(merged.get(1));
+            return bottom;
         }
-        return bottom == null ? new ArrayList<>() : bottom;
+        return new ArrayList<>();
+    }
+
+    /** 整页识别有时会把一个数字拆成「22」「219696」，间隔极小，先按 x 间距合并再配对 */
+    private List<Word> mergeTornNumbers(List<Word> row, int width) {
+        List<Word> merged = new ArrayList<>();
+        for (Word word : row) {
+            Word last = merged.isEmpty() ? null : merged.get(merged.size() - 1);
+            if (last != null && word.left - last.right() < width * 0.008) {
+                int left = last.left;
+                int top = Math.min(last.top, word.top);
+                int right = Math.max(last.right(), word.right());
+                int bottom = Math.max(last.bottom(), word.bottom());
+                merged.set(merged.size() - 1,
+                        new Word(last.text + word.text, left, top, right - left, bottom - top));
+            } else {
+                merged.add(word);
+            }
+        }
+        return merged;
     }
 
     private String matchedLabel(String text, String[] labels) {

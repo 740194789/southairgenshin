@@ -141,11 +141,31 @@ public class TesseractEngine {
     }
 
     /**
+     * 不带数字白名单的 eng 识别，可指定 PSM。
+     *
+     * <p>单字符（如数量 8）在白名单模式下会被整体过滤成空串，只有去掉白名单才能读出
+     * 「i 8」这类带噪声的结果，再由调用方取最长数字。</p>
+     */
+    public String recognizeDigits(byte[] image, String ext, int psm) {
+        return recognizeSingleLine(image, ext, false, "eng", psm);
+    }
+
+    /**
      * 只含数字的条带（背包底栏的原石 / 摩拉）：加数字白名单，
      * 避免「6」被整页识别成「0」这类单字符误差。
      */
     public String recognizeNumber(byte[] image, String ext) {
-        return recognizeSingleLine(image, ext, true, "eng");
+        return recognizeNumber(image, ext, 7);
+    }
+
+    /**
+     * 数字专用识别：eng + 数字白名单 + 数字模式，可指定 PSM。
+     *
+     * <p>底栏 / 格子数量这类纯数字裁剪图用 psm 7（单行）最稳；
+     * psm 8 / 10 只适合单字符或极短数字，混用会出现「205 → 88205」这类多位。</p>
+     */
+    public String recognizeNumber(byte[] image, String ext, int psm) {
+        return recognizeSingleLine(image, ext, true, "eng", psm);
     }
 
     /**
@@ -192,6 +212,9 @@ public class TesseractEngine {
             if (digitsOnly) {
                 args.add("-c");
                 args.add("tessedit_char_whitelist=0123456789");
+                // 数字模式：把字形按数字分类，减少「1 / l」「0 / O」这类混淆
+                args.add("-c");
+                args.add("classify_bln_numeric_mode=1");
             }
             Process process = new ProcessBuilder(args).redirectErrorStream(true).start();
             int timeout = Math.max(5, properties.getTesseract().getTimeoutSeconds());

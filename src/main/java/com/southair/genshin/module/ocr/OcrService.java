@@ -14,8 +14,11 @@ import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -78,146 +81,392 @@ public class OcrService {
         } catch (IOException e) {
             throw new BusinessException("读取图片失败：" + e.getMessage());
         }
-        TesseractEngine.OcrOutput output = tesseractEngine.recognizeWithTsv(
-                bytes, resolveExtension(file));
+        String ext = resolveExtension(file);
         BufferedImage image = readImage(bytes);
+        if (image != null) {
+            BufferedImage content = trimBlackBorders(image);
+            byte[] png = content == null ? null : toPng(content);
+            if (png != null) {
+                image = content;
+                bytes = png;
+                ext = ".png";
+            }
+        }
+        TesseractEngine.OcrOutput output = tesseractEngine.recognizeWithTsv(bytes, ext);
         int imageWidth = image == null ? 0 : image.getWidth();
         int imageHeight = image == null ? 0 : image.getHeight();
         OcrResourceResult result = resourceParser.parse(output.getText(), output.getTsv(),
                 imageWidth, imageHeight);
-        refineBottomNumbers(image, output.getTsv(), result);
+        ensureBottomNumbers(image, output.getText(), output.getTsv(), result);
         fillGridItems(bytes, output.getText(), result);
         result.setEngine(ENGINE_TESSERACT);
         return result;
     }
 
     /**
-     * 底栏的原石 / 摩拉数字用整页识别容易出现单字符误差（例如 6 被认成 0），
-     * 也可能整段漏读。按整页 TSV 给出的数字位置重新裁剪、放大并加数字白名单识别一次；
-     * 位数明显变少（丢了首位）时不采用，仍缺的字段再用底栏条带兜底。
+     * 截图四周的纯黑边（全屏黑边、4:3 窗口上下留白）会让所有按画面比例裁剪 / 定位的逻辑失准，
+     * 表现为底栏数字、背包格子整页都识别不到。先裁掉纯黑边再走后续流程。
+     *
+     * <p>只裁「几乎全黑」的边，并且变化足够大才生效，避免把深色界面本身裁掉。</p>
      */
-    private void refineBottomNumbers(BufferedImage image, String tsv, OcrResourceResult result) {
+    private BufferedImage trimBlackBorders(BufferedImage image) {
+        int width = image.getWidth();
+        int height = image.getHeight();
+        if (width < 64 || height < 64) {
+            return null;
+        }
+        int top = 0;
+        while (top < height / 3 && isBlackRow(image, top)) {
+            top++;
+        }
+        int bottom = height - 1;
+        while (bottom > height * 2 / 3 && isBlackRow(image, bottom)) {
+            bottom--;
+        }
+        int left = 0;
+        while (left < width / 3 && isBlackColumn(image, left, top, bottom)) {
+            left++;
+        }
+        int right = width - 1;
+        while (right > width * 2 / 3 && isBlackColumn(image, right, top, bottom)) {
+            right--;
+        }
+        int vertical = top + (height - 1 - bottom);
+        int horizontal = left + (width - 1 - right);
+        if (vertical < height * 0.03 && horizontal < width * 0.03) {
+            return null;
+        }
+        if (bottom - top < height / 2 || right - left < width / 2) {
+            return null;
+        }
+        return image.getSubimage(left, top, right - left + 1, bottom - top + 1);
+    }
+
+    private boolean isBlackRow(BufferedImage image, int y) {
+        int width = image.getWidth();
+        int step = Math.max(1, width / 160);
+        int dark = 0;
+        int total = 0;
+        for (int x = 0; x < width; x += step) {
+            total++;
+            if (luminance(image.getRGB(x, y)) <= 12) {
+                dark++;
+            }
+        }
+        return total > 0 && dark >= total * 0.98;
+    }
+
+    private boolean isBlackColumn(BufferedImage image, int x, int top, int bottom) {
+        int step = Math.max(1, (bottom - top) / 160);
+        int dark = 0;
+        int total = 0;
+        for (int y = top; y <= bottom; y += step) {
+            total++;
+            if (luminance(image.getRGB(x, y)) <= 12) {
+                dark++;
+            }
+        }
+        return total > 0 && dark >= total * 0.98;
+    }
+
+    private int luminance(int rgb) {
+        int r = (rgb >> 16) & 0xFF;
+        int g = (rgb >> 8) & 0xFF;
+        int b = rgb & 0xFF;
+        return (int) (r * 0.299 + g * 0.587 + b * 0.114);
+    }
+
+    /**
+     * 底栏的原石 / 摩拉是画面里字号最小、最容易丢位的两个数字，整页识别经常把它们和图标
+     * 并成一个词（如「✦9195」被读成「995」「495」）。这里按整页 TSV 给出的数字框重新紧裁剪、
+     * 放大后用数字白名单 + 单行模式识别两次（原图 / 二值化）取一致结果，整页读法只作兜底。
+     */
+    private void ensureBottomNumbers(BufferedImage image, String text, String tsv, OcrResourceResult result) {
         if (image == null) {
             return;
         }
-        Long primogems = result.getValues().get("primogems");
-        Long mora = result.getValues().get("mora");
-        if (primogems == null && mora == null) {
-            recoverBottomNumbers(image, result);
-            return;
-        }
-        int[][] boxes = resourceParser.bottomNumberBoxes(tsv, image.getWidth(), image.getHeight());
-        if (boxes == null) {
-            recoverBottomNumbers(image, result);
-            return;
-        }
-        String[] keys = {"primogems", "mora"};
-        for (int i = 0; i < keys.length; i++) {
-            Long current = result.getValues().get(keys[i]);
-            if (current == null || boxes[i] == null) {
-                continue;
+        Long primogems = null;
+        Long mora = null;
+        List<int[]> candidates = resourceParser.bottomNumberCandidates(tsv, image.getWidth(),
+                image.getHeight());
+        if (candidates.size() >= 2) {
+            primogems = readBarNumber(image, candidates.get(0));
+            mora = readBarNumber(image, candidates.get(1));
+        } else if (candidates.size() == 1) {
+            // 只读到一个数字时按位置判断归属，避免另一侧缺失导致这一侧也被丢掉；
+            // 只在背包页这样做，免得把其它界面的日志数字当成资源
+            String compact = text == null ? "" : text.replaceAll("\\s+", "");
+            boolean bagPage = compact.contains("贵重道具") || compact.contains("养成道具")
+                    || compact.contains("圣遗物") || compact.contains("背包");
+            int[] box = candidates.get(0);
+            Long value = bagPage ? readBarNumber(image, box) : null;
+            int centerX = box[0] + box[2] / 2;
+            if (value != null) {
+                if (centerX <= image.getWidth() * 0.145) {
+                    primogems = value;
+                } else if (centerX >= image.getWidth() * 0.165) {
+                    mora = value;
+                }
             }
-            int[] box = boxes[i];
-            int padY = Math.max(2, box[3] / 3);
-            // 横向多留一个数字宽度：底栏数字字号不大，TSV 框有时会漏掉首位（9195 → 495）
-            int padX = Math.max(6, box[3]);
-            int left = Math.max(0, box[0] - padX);
-            int top = Math.max(0, box[1] - padY);
-            int right = Math.min(image.getWidth(), box[0] + box[2] + padX);
-            int bottom = Math.min(image.getHeight(), box[1] + box[3] + padY);
-            if (right - left < 8 || bottom - top < 6) {
-                continue;
-            }
-            Long value = extractNumber(tesseractEngine.recognizeNumber(
-                    toPng(upscale(image.getSubimage(left, top, right - left, bottom - top), 5)), ".png"));
-            if (value == null || String.valueOf(value).length() < String.valueOf(current).length()) {
-                continue;
-            }
-            result.getValues().put(keys[i], value);
         }
-        if (!result.getValues().containsKey("primogems") || !result.getValues().containsKey("mora")) {
-            recoverBottomNumbers(image, result);
+        if (primogems == null || mora == null) {
+            Map<String, Long> recovered = readBottomStrip(image, text);
+            if (primogems == null) {
+                primogems = recovered.get("primogems");
+            }
+            if (mora == null) {
+                mora = recovered.get("mora");
+            }
+        }
+        if (primogems != null) {
+            result.getValues().put("primogems", primogems);
+            result.getMissing().remove("primogems");
+        }
+        if (mora != null) {
+            result.getValues().put("mora", mora);
+            result.getMissing().remove("mora");
         }
     }
 
-    /** 底栏兜底条带：左下角 55% × 16%，避开右下角的 UID 和「背包容量」文字 */
-    private static final double BOTTOM_STRIP_WIDTH = 0.55;
-    private static final double BOTTOM_STRIP_TOP = 0.84;
-    /** 只在原尺寸截图上兜底：缩略图小字误差大，仍交给上面的整页框选路径 */
-    private static final int BOTTOM_STRIP_MIN_WIDTH = 1400;
-    /** 原石数字与摩拉数字的分界（占整图宽度比例），原神底栏是固定布局 */
-    private static final double[] BOTTOM_STRIP_CUTS = {0.14, 0.13, 0.15};
+    /** 数字提取：只取最长的一段数字，兼容「i 8」「7 205」这类带噪声的识别结果 */
+    private static final Pattern DIGITS_ONLY = Pattern.compile("\\d+");
 
     /**
-     * 整页 OCR 读不到底栏数字时（窗口缩放 / 底栏小字被整页分词吞掉），
-     * 单独裁左下角条带、只留白色数字，再从中间切开分别识别。
-     * 两段数字拼起来必须与整条带的结果一致才采信，避免把图标噪声当数字。
+     * 紧裁剪单个底栏数字并识别。
+     *
+     * <p>左右只留 1/3 字高：留太多会把原石 / 摩拉的图标或中间的「+」并进来，
+     * 多读出一位（9195 → 49195）。原图与 Otsu 二值化各读一次，两次一致才直接采用。</p>
      */
-    private void recoverBottomNumbers(BufferedImage image, OcrResourceResult result) {
-        int width = image.getWidth();
-        int height = image.getHeight();
-        if (width < BOTTOM_STRIP_MIN_WIDTH) {
-            return;
+    private Long readBarNumber(BufferedImage image, int[] box) {
+        int height = Math.max(1, box[3]);
+        int padY = Math.max(2, height / 3);
+        int padX = Math.max(3, height / 3);
+        int left = Math.max(0, box[0] - padX);
+        int top = Math.max(0, box[1] - padY);
+        int right = Math.min(image.getWidth(), box[0] + box[2] + padX);
+        int bottom = Math.min(image.getHeight(), box[1] + box[3] + padY);
+        if (right - left < 6 || bottom - top < 6) {
+            return null;
         }
-        int right = (int) Math.round(width * BOTTOM_STRIP_WIDTH);
-        int top = (int) Math.round(height * BOTTOM_STRIP_TOP);
-        if (right < 40 || height - top < 20) {
-            return;
-        }
-        BufferedImage enlarged = upscale(whiteMask(image.getSubimage(0, top, right, height - top)), 5);
-        String merged = digitsOf(tesseractEngine.recognizeDigitsWithTsv(toPng(enlarged), ".png").getText());
-        if (merged.length() < 3 || merged.length() > 12) {
-            return;
-        }
-        for (double ratio : BOTTOM_STRIP_CUTS) {
-            int cut = (int) Math.round(width * ratio * 5);
-            if (cut <= 0 || cut >= enlarged.getWidth()) {
-                continue;
-            }
-            String left = digitsOf(tesseractEngine.recognizeDigitsWithTsv(
-                    toPng(enlarged.getSubimage(0, 0, cut, enlarged.getHeight())), ".png").getText());
-            String rightText = digitsOf(tesseractEngine.recognizeDigitsWithTsv(
-                    toPng(enlarged.getSubimage(cut, 0, enlarged.getWidth() - cut, enlarged.getHeight())),
-                    ".png").getText());
-            if (left.isEmpty() || rightText.isEmpty() || !(left + rightText).equals(merged)) {
-                continue;
-            }
-            Long primogems = extractNumber(left);
-            Long mora = extractNumber(rightText);
-            if (primogems == null || mora == null) {
-                continue;
-            }
-            if (!result.getValues().containsKey("primogems")) {
-                result.getValues().put("primogems", primogems);
-            }
-            if (!result.getValues().containsKey("mora")) {
-                result.getValues().put("mora", mora);
-            }
-            return;
-        }
+        BufferedImage crop = image.getSubimage(left, top, right - left, bottom - top);
+        Long raw = extractBarNumber(tesseractEngine.recognizeNumber(
+                toPng(upscale(crop, 5)), ".png", 7));
+        Long otsu = extractBarNumber(tesseractEngine.recognizeNumber(
+                toPng(upscale(binarizeOtsu(crop), 5)), ".png", 7));
+        return pickNumber(raw, otsu);
     }
 
-    /** 底栏数字是浅灰白字：只保留低饱和的亮像素，金色图标与彩色背景直接丢掉 */
-    private BufferedImage whiteMask(BufferedImage image) {
+    /**
+     * 两次读法取舍：一致直接用；只有一次读到时用它；
+     * 位数差超过 1 位说明明显是噪声，宁可返回空，避免回填错误数字。
+     */
+    private Long pickNumber(Long first, Long second) {
+        if (first == null) {
+            return second;
+        }
+        if (second == null) {
+            return first;
+        }
+        if (first.equals(second)) {
+            return first;
+        }
+        int firstLength = String.valueOf(first).length();
+        int secondLength = String.valueOf(second).length();
+        if (Math.abs(firstLength - secondLength) > 1) {
+            return null;
+        }
+        return firstLength >= secondLength ? first : second;
+    }
+
+    /** 取文本里最长的一段数字（兼容「i 8」「7 205」这类带噪声的单行结果） */
+    private Long extractBarNumber(String text) {
+        if (text == null) {
+            return null;
+        }
+        Long best = null;
+        int bestLength = 0;
+        Matcher matcher = DIGITS_ONLY.matcher(text);
+        while (matcher.find()) {
+            String digits = matcher.group();
+            if (digits.length() > 9 || digits.length() < bestLength) {
+                continue;
+            }
+            try {
+                long value = Long.parseLong(digits);
+                if (value >= 0 && value <= 999_999_999L) {
+                    best = value;
+                    bestLength = digits.length();
+                }
+            } catch (NumberFormatException ignored) {
+                // 继续找下一段数字
+            }
+        }
+        return best;
+    }
+
+    /**
+     * 整页 TSV 完全给不出底栏数字框时的兜底：只对左下角条带做数字白名单识别，
+     * 按词框的 x 间距分成两组（原石 / 摩拉），再回到条带上紧裁剪精读。
+     *
+     * <p>不再用固定比例切刀，也不再要求「两段拼起来等于整条带」——底栏布局随分辨率变化，
+     * 固定切刀经常切在数字中间，导致整条兜底失败。</p>
+     */
+    private Map<String, Long> readBottomStrip(BufferedImage image, String text) {
+        Map<String, Long> values = new LinkedHashMap<>();
+        int width = image.getWidth();
+        int height = image.getHeight();
+        if (width < 640) {
+            return values;
+        }
+        String compact = text == null ? "" : text.replaceAll("\\s+", "");
+        boolean bagPage = compact.contains("贵重道具") || compact.contains("养成道具")
+                || compact.contains("圣遗物") || compact.contains("背包");
+        int top = (int) Math.round(height * 0.88);
+        int right = (int) Math.round(width * 0.55);
+        if (right < 60 || height - top < 16) {
+            return values;
+        }
+        BufferedImage band = image.getSubimage(0, top, right, height - top);
+        BufferedImage enlarged = upscale(band, 4);
+        byte[] png = toPng(enlarged);
+        if (png == null) {
+            return values;
+        }
+        List<int[]> groups = digitGroups(tesseractEngine.recognizeDigitsWithTsv(png, ".png")
+                .getTsv(), enlarged.getWidth(), enlarged.getHeight());
+        int count = Math.min(2, groups.size());
+        for (int i = 0; i < count; i++) {
+            int[] box = groups.get(i);
+            int[] local = {box[0] / 4, box[1] / 4, box[2] / 4, box[3] / 4};
+            Long value = readBarNumber(band, local);
+            if (value == null) {
+                continue;
+            }
+            int centerX = local[0] + local[2] / 2;
+            String key;
+            if (groups.size() >= 2) {
+                key = i == 0 ? "primogems" : "mora";
+            } else if (!bagPage) {
+                continue;
+            } else if (centerX <= width * 0.145) {
+                key = "primogems";
+            } else if (centerX >= width * 0.165) {
+                key = "mora";
+            } else {
+                continue;
+            }
+            values.put(key, value);
+        }
+        return values;
+    }
+
+    /** 把条带 OCR 得到的数字词按 x 间距并成 1~2 组，返回放大图坐标下的框 */
+    private List<int[]> digitGroups(String tsv, int width, int height) {
+        List<int[]> boxes = new ArrayList<>();
+        List<String> texts = new ArrayList<>();
+        if (tsv == null || tsv.trim().isEmpty()) {
+            return boxes;
+        }
+        String[] rows = tsv.split("\\r?\\n");
+        for (int i = 1; i < rows.length; i++) {
+            String[] cols = rows[i].split("\t", -1);
+            if (cols.length < 12) {
+                continue;
+            }
+            String token = cols[11].replaceAll("[^0-9]", "");
+            if (token.isEmpty() || token.length() > 9) {
+                continue;
+            }
+            try {
+                int left = Integer.parseInt(cols[6].trim());
+                int top = Integer.parseInt(cols[7].trim());
+                int boxWidth = Integer.parseInt(cols[8].trim());
+                int boxHeight = Integer.parseInt(cols[9].trim());
+                if (boxHeight < height * 0.01) {
+                    continue;
+                }
+                boxes.add(new int[]{left, top, boxWidth, boxHeight});
+                texts.add(token);
+            } catch (NumberFormatException ignored) {
+                // 非坐标行跳过
+            }
+        }
+        if (boxes.isEmpty()) {
+            return boxes;
+        }
+        Integer[] order = new Integer[boxes.size()];
+        for (int i = 0; i < order.length; i++) {
+            order[i] = i;
+        }
+        Arrays.sort(order, (a, b) -> Integer.compare(boxes.get(a)[0], boxes.get(b)[0]));
+        List<int[]> groups = new ArrayList<>();
+        int groupRight = -1;
+        for (int index : order) {
+            int[] box = boxes.get(index);
+            if (groupRight >= 0 && box[0] - groupRight < width * 0.012) {
+                int[] last = groups.get(groups.size() - 1);
+                int right = Math.max(last[0] + last[2], box[0] + box[2]);
+                int bottom = Math.max(last[1] + last[3], box[1] + box[3]);
+                last[0] = Math.min(last[0], box[0]);
+                last[1] = Math.min(last[1], box[1]);
+                last[2] = right - last[0];
+                last[3] = bottom - last[1];
+                groupRight = right;
+            } else {
+                groups.add(new int[]{box[0], box[1], box[2], box[3]});
+                groupRight = box[0] + box[2];
+            }
+        }
+        return groups;
+    }
+
+    /** Otsu 阈值二值化：底栏是深底浅字，把亮的一侧转成黑字、其余转白 */
+    private BufferedImage binarizeOtsu(BufferedImage image) {
+        int[][] gray = new int[image.getHeight()][image.getWidth()];
+        int[] histogram = new int[256];
+        for (int y = 0; y < image.getHeight(); y++) {
+            for (int x = 0; x < image.getWidth(); x++) {
+                int value = luminance(image.getRGB(x, y));
+                gray[y][x] = value;
+                histogram[value]++;
+            }
+        }
+        int total = image.getWidth() * image.getHeight();
+        double sum = 0;
+        for (int i = 0; i < 256; i++) {
+            sum += i * histogram[i];
+        }
+        double sumBack = 0;
+        double weightBack = 0;
+        double best = -1;
+        int threshold = 127;
+        for (int i = 0; i < 256; i++) {
+            weightBack += histogram[i];
+            if (weightBack == 0) {
+                continue;
+            }
+            double weightForward = total - weightBack;
+            if (weightForward == 0) {
+                break;
+            }
+            sumBack += i * histogram[i];
+            double meanBack = sumBack / weightBack;
+            double meanForward = (sum - sumBack) / weightForward;
+            double variance = weightBack * weightForward * (meanBack - meanForward) * (meanBack - meanForward);
+            if (variance > best) {
+                best = variance;
+                threshold = i;
+            }
+        }
+        // 底栏数字是浅色字，Otsu 之后把亮的一侧当笔画，再取反成「白底黑字」
         BufferedImage target = new BufferedImage(image.getWidth(), image.getHeight(),
                 BufferedImage.TYPE_INT_RGB);
         for (int y = 0; y < image.getHeight(); y++) {
             for (int x = 0; x < image.getWidth(); x++) {
-                int rgb = image.getRGB(x, y);
-                int r = (rgb >> 16) & 0xFF;
-                int g = (rgb >> 8) & 0xFF;
-                int b = rgb & 0xFF;
-                int min = Math.min(r, Math.min(g, b));
-                int max = Math.max(r, Math.max(g, b));
-                boolean text = min >= 200 && max - min <= 30;
-                target.setRGB(x, y, text ? 0x000000 : 0xFFFFFF);
+                target.setRGB(x, y, gray[y][x] >= threshold ? 0x000000 : 0xFFFFFF);
             }
         }
         return target;
-    }
-
-    private String digitsOf(String text) {
-        return text == null ? "" : text.replaceAll("[^0-9]", "");
     }
 
     public OcrWishResult parseWishText(String text, String tsv, String game) {
@@ -647,10 +896,6 @@ public class OcrService {
         return tesseractEngine.recognizeWithTsv(bytes, resolveExtension(file));
     }
 
-    /** 数字提取：兼容「S532」这类带少量噪声的格子识别结果 */
-    private static final Pattern DIGIT_VALUE =
-            Pattern.compile("(\\d{1,3}(?:,\\d{3})+|\\d+)");
-
     /**
      * 背包格子里的物品没有文字名称，只有图标和数量。
      * 先按图案（颜色分布）定位纠缠之缘 / 相遇之缘、三本经验书或祝圣油膏 / 祝圣精华，再读取命中格子里的数量，
@@ -706,8 +951,8 @@ public class OcrService {
      * 读取命中图标下方的数量。
      *
      * <p>不依赖固定行距：在图标下方找卡片底部那条「明亮低饱和」的浅色条，数字就在里面。
-     * 先直接识别，失败再把浅色条二值化（去掉金色品质星）后识别，两次都不做全局的竖线替换，
-     * 避免把装饰线当成数字 1。</p>
+     * 单次识别很容易多一位或少一位（psm 8 会把 205 读成 88205，二值化会把品质星读成前导 7），
+     * 因此用「原图 / 二值化 / 去饱和」多种读法投票，票数相同才取原图读法。</p>
      */
     private Long readCount(BufferedImage image, ItemIconMatcher.Match match) {
         int width = image.getWidth();
@@ -732,15 +977,78 @@ public class OcrService {
         }
         int top = Math.max(0, band[0] - 4);
         int bottom = Math.min(height, band[1] + 5);
-        BufferedImage crop = image.getSubimage(left, top, cropWidth, bottom - top);
-        BufferedImage enlarged = upscale(crop, 3);
-        Long value = extractNumber(tesseractEngine.recognizeDigits(toPng(enlarged), ".png"));
-        if (value != null) {
-            return value;
+        // 数量居中显示在卡片底部；只取中间一块，避开卡片圆角描边和品质星，
+        // 否则 tesseract 会把圆角读成「fos」、把星星读成前导数字
+        int bandHeight = bottom - top;
+        int insetX = (int) Math.round(cropWidth * 0.19);
+        int insetY = (int) Math.round(bandHeight * 0.18);
+        int innerWidth = cropWidth - insetX * 2;
+        int innerHeight = bandHeight - insetY;
+        if (innerWidth < 6 || innerHeight < 6) {
+            return null;
         }
-        // 直接识别失败时，先把放大后的浅色条二值化（保留深色数字、去掉金色品质星）再识别
-        return extractNumber(tesseractEngine.recognizeDigits(
-                toPng(binarize(enlarged, 140)), ".png"));
+        BufferedImage crop = image.getSubimage(left + insetX, top + insetY, innerWidth, innerHeight);
+        List<Long> reads = new ArrayList<>();
+        // 原图 psm 7：多位数字最稳
+        reads.add(longestNumber(tesseractEngine.recognizeDigits(toPng(upscale(crop, 3)), ".png")));
+        // 二值化 psm 7：去掉浅色底与残留彩色
+        reads.add(longestNumber(tesseractEngine.recognizeNumber(
+                toPng(upscale(binarize(crop, 140), 3)), ".png", 7)));
+        // 去饱和后 psm 8 / 10：低分辨率下的单数字（8）只有这两档能读出来
+        BufferedImage desaturated = desaturate(crop);
+        reads.add(longestNumber(tesseractEngine.recognizeDigits(
+                toPng(upscale(desaturated, 8)), ".png", 8)));
+        reads.add(longestNumber(tesseractEngine.recognizeDigits(
+                toPng(upscale(desaturated, 8)), ".png", 10)));
+        return voteCount(reads);
+    }
+
+    /** 多种读法投票：取票数最多的数值，平票时取靠前的读法（原图 psm 7） */
+    private Long voteCount(List<Long> reads) {
+        Map<Long, Integer> votes = new LinkedHashMap<>();
+        for (Long value : reads) {
+            if (value != null) {
+                Integer count = votes.get(value);
+                votes.put(value, count == null ? 1 : count + 1);
+            }
+        }
+        Long best = null;
+        int bestVotes = 0;
+        for (Long value : reads) {
+            if (value == null) {
+                continue;
+            }
+            int count = votes.get(value);
+            if (count > bestVotes) {
+                bestVotes = count;
+                best = value;
+            }
+        }
+        return best;
+    }
+
+    /** 数量只可能是 1~6 位的正整数，过长 / 为 0 的读法直接丢弃 */
+    private Long longestNumber(String text) {
+        Long value = extractBarNumber(text);
+        return value != null && value > 0 && value <= 999_999L ? value : null;
+    }
+
+    /** 高饱和像素（金色品质星、元素色）涂白，只留低饱和的数字 */
+    private BufferedImage desaturate(BufferedImage image) {
+        BufferedImage target = new BufferedImage(image.getWidth(), image.getHeight(),
+                BufferedImage.TYPE_INT_RGB);
+        for (int y = 0; y < image.getHeight(); y++) {
+            for (int x = 0; x < image.getWidth(); x++) {
+                int rgb = image.getRGB(x, y);
+                int r = (rgb >> 16) & 0xFF;
+                int g = (rgb >> 8) & 0xFF;
+                int b = rgb & 0xFF;
+                int max = Math.max(r, Math.max(g, b));
+                int min = Math.min(r, Math.min(g, b));
+                target.setRGB(x, y, max - min > 60 ? 0xFFFFFF : rgb);
+            }
+        }
+        return target;
     }
 
     /**
@@ -831,25 +1139,6 @@ public class OcrService {
         } catch (Exception e) {
             return null;
         }
-    }
-
-    private Long extractNumber(String text) {
-        if (!StringUtils.hasText(text)) {
-            return null;
-        }
-        Matcher matcher = DIGIT_VALUE.matcher(text);
-        while (matcher.find()) {
-            String digits = matcher.group(1).replace(",", "");
-            try {
-                long value = Long.parseLong(digits);
-                if (value > 0 && value <= 999_999_999L) {
-                    return value;
-                }
-            } catch (NumberFormatException ignored) {
-                // 继续找下一个数字
-            }
-        }
-        return null;
     }
 
     private void validate(MultipartFile file) {
